@@ -4,7 +4,12 @@ bun = "1.4.4"
 node = "lts"
 gofumpt = "0.12.0"
 golangci-lint = "2.15.0"
-jactionlint = "2.4.0"
+hk = "2.11.0"
+"aqua:jdx/jactionlint" = "2.6.0"
+zizmor = "1.31.1"
+
+[hooks]
+postinstall = "hk install --mise"
 
 [env]
 GOTOOLCHAIN = "local"
@@ -78,21 +83,48 @@ description = "Run Go tests with the race detector"
 run = "go test -race ./..."
 
 [tasks.conventions]
-description = "Enforce single AGENTS.md rule"
+description = "Enforce single AGENTS.md, 6% non-regressing comment budget (baseline ~5.5%), and no user path leaks"
 run = """
 set -eu
-for forbidden in CLAUDE.md .cursorrules .windsurfrules .clinerules GEMINI.md; do
+for forbidden in CLAUDE.md .cursorrules .windsurfrules .clinerules GEMINI.md CONTEXT.md; do
   found=$(find . -name "$forbidden" -not -path './.git/*' -not -path './node_modules/*' -not -path './.cache/*' -print -quit)
   if [ -n "$found" ]; then
     echo "forbidden agent-instruction file: $found (use AGENTS.md only)" >&2
     exit 1
   fi
 done
+find cmd internal resources scripts locales -path '*/testdata' -prune -o -type f \\( -name '*.go' -o -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' -o -name '*.cjs' -o -name '*.mjs' \\) ! -name '*_test.go' ! -name '*.test.*' ! -name '*.spec.*' ! -name '*_gen.go' -print | {
+  total=0
+  comments=0
+  while IFS= read -r f; do
+    nb=$(grep -cv '^[[:space:]]*$' "$f" || true)
+    cm=$(grep -E '^[[:space:]]*(//|/\\*|\\*)' "$f" | grep -cvE '^[[:space:]]*//(go:|nolint)' || true)
+    total=$((total + nb))
+    comments=$((comments + cm))
+  done
+  if [ "$total" -gt 0 ] && [ "$comments" -gt $((total * 6 / 100)) ]; then
+    echo "comment budget exceeded: $comments comment lines > 6% of $total code lines" >&2
+    exit 1
+  fi
+}
+leaks=$(git grep -nE '(^|["'"'"'=[:space:]])(/Users|/home)/[a-zA-Z0-9._-]+/' -- . ':!*_test.go' ':!*.test.*' 2>/dev/null || true)
+if [ -n "$leaks" ]; then
+  echo "machine-specific user path detected:" >&2
+  echo "$leaks" >&2
+  exit 1
+fi
+"""
+
+[tasks.lint-workflows]
+description = "Lint GitHub Actions workflows with jactionlint and zizmor"
+run = """
+jactionlint --profile default .github/workflows/*.yml
+zizmor --no-online-audits .github/workflows
 """
 
 [tasks.workflow-lint]
-description = "Lint GitHub Actions workflows with jactionlint"
-run = "jactionlint --profile default"
+description = "Alias for lint-workflows"
+run = "mise run lint-workflows"
 
 [tasks.ci-check]
 description = "Run quality gates; workflow lint runs separately in CI"
@@ -100,4 +132,8 @@ depends = ["fmt-check", "mod-tidy-check", "vet", "lint", "i18n-check", "js-check
 
 [tasks.check]
 description = "Run all read-only quality gates locally and before releases"
-depends = ["ci-check", "workflow-lint"]
+depends = ["ci-check", "lint-workflows"]
+
+[tasks.gate]
+description = "Run all repository quality gates before pushing"
+depends = ["ci-check", "lint-workflows"]

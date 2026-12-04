@@ -23,6 +23,9 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      actions:
+      github-actions:
         patterns:
           - "*"
+        update-types:
+          - "minor"
+          - "patch"

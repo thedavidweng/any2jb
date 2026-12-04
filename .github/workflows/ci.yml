@@ -41,7 +41,7 @@ jobs:
 
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
 
-      - uses: ./.github/actions/go-cache
+      - uses: ./.github/actions/go-cache # zizmor: ignore[self-repository] Required by audit-repos.sh convention.
         with:
           namespace: quality
 
@@ -89,7 +89,7 @@ jobs:
         with:
           install_args: "go"
 
-      - uses: ./.github/actions/go-cache
+      - uses: ./.github/actions/go-cache # zizmor: ignore[self-repository] Required by audit-repos.sh convention.
         with:
           namespace: package
 
@@ -120,7 +120,7 @@ jobs:
             bin_path="dist/darwin-arm64/any2jb.app/Contents/MacOS/any2jb"
             go run ./cmd/check-package -platform "$TARGET" -merged "$merged_root"
             codesign --verify --deep --strict dist/darwin-arm64/any2jb.app
-            codesign -d --entitlements - "$merged_root/runtime/node" 2>&1 | grep -q "com.apple.security.cs.allow-jit"
+            codesign -d --entitlements - "$merged_root/runtime/node" 2>&1 | grep -F "com.apple.security.cs.allow-jit" >/dev/null
           else
             go tool mygo build -platform "$PLATFORM" -skip-notarize -skip-dmg -skip-build-command -o dist
             merged_root="dist/$TARGET"

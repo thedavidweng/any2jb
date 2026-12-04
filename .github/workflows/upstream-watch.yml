@@ -89,7 +89,7 @@ jobs:
             marker="<!-- upstream-mac2jb-sha:${LATEST_SHA} -->"
             if [ -z "$issue_number" ]; then
               gh issue create --repo "$REPO" --title "$title" --body-file upstream-report.md
-            elif ! printf '%s' "$issue_body" | grep -Fq "$marker"; then
+            elif [[ "$issue_body" != *"$marker"* ]]; then
               gh issue edit "$issue_number" --repo "$REPO" --title "$title" --body-file upstream-report.md
             else
               echo "Open tracking issue #$issue_number already covers $SHORT_SHA; skipping edit."
