@@ -213,9 +213,9 @@ That is the `ns2jb` route, not the kaiHEN route.
 
 `any2jb` in this repository is a fork pinned to mac2jb **v0.8.2** (the
 pre-kaiHEN flow). Its baseline is explicitly `717022b... (v0.8.2)`, and it has
-no kaiHEN code or documentation. ([parity-ledger](parity-ledger.md#L3))
+no kaiHEN code or documentation. ([parity-ledger](parity-ledger.md))
 It pins Cellenseres OunceCake and ns2-savekit as on-demand plugins, both of
-which are held-RPC tools. ([external-projects.md](external-projects.md#L93-L94))
+which are held-RPC tools. ([external-projects.md](external-projects.md#on-demand-sub-tool-plugins-never-bundled-in-base-installer))
 It is therefore not the tool for a console already running kaiHEN.
 
 ## kaiHEN-native tools
