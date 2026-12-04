@@ -1,6 +1,9 @@
 # AGENTS.md
 
-Canonical instructions for coding agents working in `any2jb`. Keep all repository-level agent rules in this file; never create `CLAUDE.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `GEMINI.md`, or other tool-specific duplicates (enforced by `mise run conventions`).
+- Run `mise run gate` before every push (`hk.pkl` enforces this on `pre-push`).
+- Keep this single root `AGENTS.md`; never add `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, or `.clinerules` (enforced by `mise run conventions`).
+- Standards baseline: `thedavidweng/home` (`docs/standards.md`).
+- Skills (reference only; install project-level via `npx skills add <pkg> -a codex`): `mattpocock/skills` (engineering/review), `emilkowalski/skills` (design/UI/motion), `thedavidweng/skills` (maintenance).
 
 ## Overview
 
@@ -14,9 +17,9 @@ Canonical instructions for coding agents working in `any2jb`. Keep all repositor
 
 Tools are pinned in `mise.toml` (`go`, `bun`, `node`, `gofumpt`, `golangci-lint`, `jactionlint`) and `package.json` (`@biomejs/biome`).
 
-- Full repository gate (Go + JS + i18n + cross-platform compile + workflows):
+- Full repository gate (Go + JS + i18n + cross-platform compile + workflows + conventions):
   ```sh
-  mise run check
+  mise run gate
   ```
 - JavaScript / JSON / runtime sidecar checks (`resources/runtime/*.cjs`, `internal/**/*.cjs`, `scripts/*.mjs`):
   ```sh
@@ -34,4 +37,4 @@ Tools are pinned in `mise.toml` (`go`, `bun`, `node`, `gofumpt`, `golangci-lint`
   go run ./cmd/check-package
   ```
 
-Run `mise run check` before pushing changes. Architecture decisions belong in `docs/adr/`.
+Run `mise run gate` before pushing changes. Architecture decisions belong in `docs/adr/`.
