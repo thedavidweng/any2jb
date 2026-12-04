@@ -23,7 +23,7 @@ Dated 2026-11-22. Source: one user's end-to-end console workflow and the primary
 3. **Source-of-truth labels.** Mark each statement as upstream-documented, hardware-observed or unverified. Compilation and a first-screen launch are not full workflow validation.
 4. **Transfer verification.** An nxlink success response is not the same as an FTP readback comparison. Report which verification actually occurred.
 5. **Partial artifacts.** Keep incomplete local/remote files visibly separate from complete NUPs and do not overwrite different existing content without confirmation.
-6. **Archive format.** Recommend NUP for archival and NSP only for compatible emulator use. If a dumper already produced NUP, verify it rather than packing it again.
+6. **Archive format.** Use NUP for archival when the dumper includes all required programs. KaiDump 1.0.4 NUPs omit the Switch 2 program in Switch 2 Edition titles. Keep a complete extracted copy for those titles. Hash verification covers only files inside the archive. Use NSP for compatible emulator play. [KaiDump 1.0.4 release notes](https://github.com/BlafKing/KaiDump/releases/tag/1.0.4)
 7. **Failure recovery.** Prefer resumable tools and explicit recovery instructions over repeating the same failing network operation. A failed connection is not evidence that the user's displayed server state is wrong; report the observed endpoint state precisely.
 
 ## Suggested engineering slices

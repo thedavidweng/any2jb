@@ -18,6 +18,8 @@ Evidence labels:
 
 ## Short answer
 
+This first pass records the initial tool assessment. For the workflow recommendation, see [the revised tool recommendations](#2026-11-22-revision-trusted-source-priority-hblist-coverage-and-the-ordering-that-actually-applies). The revision prioritizes Checkpoint for saves and treats KaiDump as experimental.
+
 | Goal on a kaiHEN console | Tool | Output | Status |
 | --- | --- | --- | --- |
 | Decrypted game-card/ExeFS/RomFS content | [`BlafKing/KaiDump`](https://github.com/BlafKing/KaiDump) 1.0.5, NRO | Extracted tree, TAR, or NUP under `sdmc:/switch/KaiDump/dumps/` | kaiHEN-native; card support fixed in 1.0.4; still experimental |
@@ -498,6 +500,8 @@ without new first-party evidence.
 
 ## Practical recipes
 
+These are historical recipes. See [the revised tool recommendations](#2026-11-22-revision-trusted-source-priority-hblist-coverage-and-the-ordering-that-actually-applies) for the updated tool choices.
+
 ### A. Dump a game card's decrypted content (kaiHEN)
 
 1. Confirm kaiHEN is at 20261117b or newer (the release you installed through
@@ -506,7 +510,7 @@ without new first-party evidence.
 3. Insert the card, hold **R** on a native game to open hbmenu, launch KaiDump.
 4. Select the card title. Choose **Game card base** for just the base, or
    **Game (base + update)** if an update is installed and readable.
-5. Choose **Extracted**, **TAR**, or **NUP**; choose **SD** (or FTP/USB).
+5. For these retrieval steps, choose **SD** and select **Extracted**, **TAR**, or **NUP**. FTP and USB output go directly to the selected destination.
 6. Output is under `sdmc:/switch/KaiDump/dumps/<Game title [Title ID]>/`.
 7. Pull it over the existing 1337 FTP (root is SD, so the path is
    `/switch/KaiDump/dumps/...`) or read the SD card.
@@ -573,6 +577,8 @@ card. It cannot browse the game card or console saves by itself.
   pending; only user reports of small backups exist.
 
 ## 中文结论摘要
+
+以下为初版调研结论。备份存档优先使用 Checkpoint，KaiDump 仍属实验工具。请先读[修订建议](#2026-11-22-revision-trusted-source-priority-hblist-coverage-and-the-ordering-that-actually-applies)。
 
 - 你现在的 `kaiHEN` + `ftp://<主机>:1337/` 环境里，1337 是 **OunceShell**
   （kaiHEN 自带，根目录是 SD 卡）或 JKSV-NS2 的 FTP；它只能传 SD 卡文件，
@@ -854,7 +860,7 @@ binary/passive mode.
 1. **Leave kaiHEN running.** Confirm the transport: OunceShell (bundled in the
    kaiHEN ZIP) → **SELECT/-** → `ftp://192.0.2.10:1337/`, root = `sdmc:/`.
    If you use `kaihen-ftpd-plugin` instead, it is port **5000**, passive only,
-   no auth. JKSV's 1337 server is no longer in this path.
+   with no authentication. Use a trusted or isolated network and stop the service after the transfer. JKSV's 1337 server is no longer in this path.
 2. Upload `Checkpoint-hen.nro` (v5.3.0-switch2-1) to
    **`sdmc:/switch/Checkpoint-hen.nro`**. Copy the SD card directly if the
    client mangles the file.
@@ -866,11 +872,7 @@ binary/passive mode.
    cannot name it) → create a backup.
 6. Output: `sdmc:/switch/Checkpoint/saves/<title id> <game title>/<backup>/`;
    logs in `sdmc:/switch/Checkpoint/logs/`.
-7. Pull over FTP in binary mode:
-   `/switch/Checkpoint/saves/` and `/switch/Checkpoint/logs/` →
-   e.g. `~/NS2Backup/2026-11-22/saves/`. Run `shasum -a 256` on the local copy,
-   then take a **second** Checkpoint backup and compare file lists/sizes. Two
-   independent copies before anything else.
+7. Take a second Checkpoint backup while the save is unchanged. Copy both backup folders to separate off-console directories over FTP in binary mode, and keep the logs separately. Compare the folders by relative file path and SHA-256 digest before treating the two copies as verified.
 8. **Only now** consider a content dump. No trusted kaiHEN-native tool exists
    (section 2). If you knowingly use KaiDump 1.0.5: NRO at
    `sdmc:/switch/KaiDump/KaiDump.nro`, output
@@ -1176,9 +1178,8 @@ reachable. The rest of the route applies only to a loader-only boot.
 3. Open mac2jb v0.9.1 and leave it open. Locate the newest
    `~/Library/Application Support/mac2jb/Sessions/<UUID>/`.
 4. On the console, establish a **loader-only** session: either `Load Game`
-   lands on `Awaiting payload at <console-ip>:9026`, or — if the persistent
-   chain auto-runs — send the CivSwitch loader again through the game's chat
-   screen in mac2jb's first-time setup and **do not** install the boot trigger.
+   lands on `Awaiting payload at <console-ip>:9026`, or stop if the persistent
+   chain has already run. That session is unsuitable for the loader-only route.
    Do not delete, overwrite, or reinstall the existing persistent trigger.
 5. In Terminal, run the exact `fs-host.cjs` command from A3 with the console
    IPv4, the Mac IPv4, that runtime root, and `--wait-for-loader`. When it
@@ -1215,8 +1216,8 @@ the title ID. Normalize by hand first:
 | Downloaded FTP path | NUP dump path |
 | --- | --- |
 | `/base/program/<n>/exefs`, `/base/program/<n>/romfs` | `base/exefs`, `base/romfs` |
-| `/updates/<decimal>/program/<n>/exefs|romfs` | `updates/<decimal>/exefs|romfs` |
-| `/dlc/<16-hex>/<version>/base/program/<n>/exefs|romfs` | `dlc/<16-hex>/<version>/exefs|romfs` |
+| `/updates/<decimal>/program/<n>/exefs\|romfs` | `updates/<decimal>/exefs\|romfs` |
+| `/dlc/<16-hex>/<version>/base/program/<n>/exefs\|romfs` | `dlc/<16-hex>/<version>/exefs\|romfs` |
 | `/dlc/<16-hex>/<version>/updates/<patch>/program/<n>/…` | no NUP equivalent; omit or merge manually |
 | `logo`, `meta`, `control`, `manual`, `legal` | optional; NUP archives whatever is in the package root |
 

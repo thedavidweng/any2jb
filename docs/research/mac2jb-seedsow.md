@@ -24,7 +24,7 @@ is one of:
 | --- | --- |
 | Does current mac2jb (**v0.9.1**) let a user install an Artemis launcher save? | **No public GUI or CLI path.** The save-installer code and its Node host/tool scripts still exist and can run the install manually, but the v0.9.1 GUI has no call site for it, there is no public `mac2jb` subcommand, and the README no longer documents bundled launcher saves. §10 is the exact internal-script runbook. |
 | Did mac2jb **v0.8.2** have this? | **Yes.** Stage 5 “Launcher saves” exposes `Install seedsowhax (demo)` and `Install seedsowhax (full game)`, gated on a held-RPC `4/4` session. |
-| Does the **full-game** installer import someone else's save? | **No.** It pulls the console's own full-game save, verifies it, patches its `autosave.dat` and slot 1 in place, adds the launcher files, writes back and re-reads. The author's demo save is explicitly not written to the full game. |
+| Does the **full-game** installer import someone else's save? | **No.** It pulls the console's own full-game save, verifies it, patches its `autosave.dat` and replaces slot 1 with the patched autosave, adds the launcher files, writes back and re-reads. The author's demo save is explicitly not written to the full game. |
 | Does the **demo** installer import someone else's save? | **Yes, effectively.** It writes alula's complete demo save (including `save9999.dat`, `saveg.dat`, `system.dat`), so demo progress is replaced. |
 | Is a **CivSwitch FS 4/4 held session** required? | Not specifically CivSwitch FS, but **a `4/4` held-RPC session is required** for the SaveKit write. It can be ns2jb/SmileBASIC or CivSwitch FS. A `kaiHEN` session (including the semi-untethered CivSwitchFS-kaiHEN trigger) is **not** a held-RPC session. |
 | Can a `kaiHEN` console install the save through Checkpoint? | **Not a mac2jb path, and unverified.** The unofficial Switch 2 Checkpoint fork validates backup only; restore is explicitly “not checked yet”. mac2jb never drives Checkpoint. |
@@ -106,6 +106,8 @@ The patch refuses a save whose script is not `system/script.asb` or
 `save:/inject.asb`, and refuses a non-BOWS-v1003 autosave
 ([`:18-22`, `:73-78`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/seedsow-full-save.cjs#L18-L22)).
 
+The active slot 1 is replaced even if it held progress different from the autosave. Its original contents are in the verified backup.
+
 The upstream rationale is explicit: “The full game needs its own original v1003
 save … Do not restore a demo save to the full game”, and the builder “preserves
 the original game's save data”
@@ -117,7 +119,7 @@ exploit offsets carry over unchanged”
 ([soniciso1 `build_fullgame.py:2-6`](https://github.com/soniciso1/switch-artemis-launcher/blob/d85feedc78cc06f86a648f7451fc52891be3d876/tools/build_fullgame.py#L2-L6)).
 
 **Conclusion:** for the full game, mac2jb does **not** import someone else's
-complete save. It uses the user's own save and preserves its data. This is the
+complete save. It starts from the user's own autosave and keeps the original slot 1 in the backup. This is the
 one part of the claim that is true — but only in the v0.8.2 UI, and only with a
 held-RPC session.
 
@@ -164,7 +166,7 @@ the old host integration is retained, but there is no v0.9.1 UI that starts it.
 | Account selection is never guessed when multiple accounts exist | [`scripts/gui-savekit.cjs:882-890`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/gui-savekit.cjs#L882-L890) |
 | A complete, identity-bearing backup; `space=User type=Account rank=0 index=0` | [`scripts/gui-savekit.cjs:891-896`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/gui-savekit.cjs#L891-L896) |
 | The full game's v1003 autosave must have a recognised script | [`scripts/seedsow-full-save.cjs:73-78`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/seedsow-full-save.cjs#L73-L78) |
-| The existing launcher must be absent, or match the pinned core files exactly | [`scripts/gui-savekit.cjs:909-920`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/gui-savekit.cjs#L909-L920) |
+| The demo checks for launcher conflicts. The full-game write plan can replace differing launcher files, including `core.lua`. | [`scripts/gui-savekit.cjs:909-920`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/gui-savekit.cjs#L909-L920) |
 
 The “game fully closed” condition comes from SaveKit's own operational note:
 Repeated save opens can interrupt the host; if RPC is lost, the console must be
@@ -372,7 +374,7 @@ it is outside mac2jb and needs its own backup and recovery plan.
 | No save archive yet | `SAVE_ABSENT`: “Launch … once, create a save, close the game fully, then start a fresh held RPC session and retry. No files were changed.” ([`gui-savekit.cjs:382-393`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/gui-savekit.cjs#L382-L393)) |
 | Wrong edition for the package | demo/full packages are title-specific; the full patch uses title `0100ee5021c9e000` and pulls `space=User type=Account rank=0 index=0` ([`gui-savekit.cjs:883-896`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/gui-savekit.cjs#L883-L896); [`packaging/ArtemisLauncher-seedsow-full.json:6-8`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/packaging/ArtemisLauncher-seedsow-full.json#L6-L8)) |
 | Multiple accounts / wrong account | no account is guessed; the selected account must own the save ([`gui-savekit.cjs:882-890`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/gui-savekit.cjs#L882-L890)) |
-| Existing launcher is partial or differs | refused before writing; the verified backup is kept ([`gui-savekit.cjs:909-920`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/gui-savekit.cjs#L909-L920)) |
+| Existing launcher is partial or differs | the demo checks for conflicts before writing. The full-game write plan can replace differing files. Keep the verified backup ([`gui-savekit.cjs:909-920`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/gui-savekit.cjs#L909-L920)) |
 | Full-game autosave is not v1003 or has an unexpected script | refused; no files changed ([`seedsow-full-save.cjs:18-22,73-78`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/seedsow-full-save.cjs#L18-L22)) |
 | Write/read-back verification fails | “Keep the backup and restart the console”; no automatic retry ([`gui-savekit.cjs:929-935`](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/scripts/gui-savekit.cjs#L929-L935)) |
 | Demo save restored to the full game | explicitly forbidden: “Do not restore a demo save to the full game” ([showcase README:3-5](https://github.com/cpypwn/mac2jb/blob/717022b8a91a713be41a02b5e131d3229dd8b00a/integrations/artemis/README-seedsow-full-showcase.txt#L3-L5)) |
@@ -482,9 +484,9 @@ v0.8.2 or any2jb for the one-time save install.
    cartridge one last time through a live plain CivSwitch loader (chat setup,
    or a saved plain trigger) + FS jailbreak. §10 has the exact v0.9.1
    internal-script commands.
-3. **Use the full-game installer** (`0100ee5021c9e000`) so your own save and
-   progress are preserved; the demo installer writes alula's save. Do not
-   restore a demo save into the full game.
+3. **Keep the original full-game backup.** The full-game installer replaces
+   active slot 1 with the patched autosave. The demo installer writes alula's
+   save and applies only to the demo.
 4. **After that, Seedsow is the entry point**: press `Y` for HTTP, or let
    mac2jb v0.9.1 run the Seedsow kaiHEN host; optionally upload the experimental
    semi-untethered scripts so no Mac is needed after setup.
