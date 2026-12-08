@@ -10,7 +10,6 @@ Commands marked *session* run inside `any2jb session` (interactive, piped or
 
 | UI key | CLI |
 | --- | --- |
-| about | `settings about` |
 | about-github | `about` |
 | about-open | `about` |
 | apple-recovery | n/a: a link to Apple's documentation |
@@ -45,10 +44,6 @@ Commands marked *session* run inside `any2jb session` (interactive, piped or
 | bundle-open | n/a: `diagnostics export` prints the bundle path |
 | cancel | `cancel` |
 | capability-demo | `settings set --edition` |
-| capability-modloader | `settings profiles` |
-| capability-native | `settings profiles` |
-| capability-rpc | `settings profiles` |
-| capability-savekit | `settings profiles` |
 | civ-address | `civswitch launch --console` |
 | civ-attach | `civswitch connect` |
 | civ-back | `civswitch leave` |

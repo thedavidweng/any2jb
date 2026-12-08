@@ -57,17 +57,15 @@ func (a *app) profileView(c *ui.Context) {
 		}
 		ui.Text(c, locales.TransportUnverified()).TextColor(c.Theme().TextMuted)
 		ui.Text(c, fmt.Sprintf("%s · START: %d · TCP: %d", p.SaveName, p.StartArgumentCount, p.StartPort))
-		inline(ui.Button(c.Key("capability-rpc"), locales.HeldRPC())).Disabled(true)
-		capabilityReason(c, p.SupportsHeldRPC, locales.RequiresVerifiedSession())
 		if inline(ui.Button(c.Key("capability-demo"), locales.DemoEdition())).Disabled(disabled || !p.SupportsDemo).Clicked() {
 			a.Preferences.Edition = "demo"
 		}
 		capabilityReason(c, p.SupportsDemo, locales.SupportedEdition())
-		inline(ui.Button(c.Key("capability-savekit"), locales.SaveKit())).Disabled(true)
+		ui.Text(c, locales.SaveKit())
 		capabilityReason(c, p.SupportsSaveKit, locales.RequiresVerifiedSession())
-		inline(ui.Button(c.Key("capability-native"), locales.NativeLauncher())).Disabled(true)
+		ui.Text(c, locales.NativeLauncher())
 		capabilityReason(c, p.SupportsNativeHBLauncher, locales.RequiresVerifiedSession())
-		inline(ui.Button(c.Key("capability-modloader"), locales.Modloader())).Disabled(true)
+		ui.Text(c, locales.Modloader())
 		capabilityReason(c, p.SupportsModloader, locales.RequiresVerifiedSession())
 	})
 }

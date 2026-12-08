@@ -30,10 +30,16 @@ func TestHostOptionsAreDisclosedAndCapabilitiesExplained(t *testing.T) {
 	if !tt.HasText("Not supported by this host. Choose a compatible host under Developer options in Settings.") {
 		t.Fatal(tt.Texts())
 	}
-	for _, label := range []string{"Retained RPC", "Demo edition", "SaveKit", "Native HBLauncher", "Modloader"} {
-		control, ok := tt.AccessByRole(ui.RoleButton, label)
-		if !ok || !control.Disabled {
-			t.Fatalf("%s is not disabled: %+v", label, control)
+	if control, ok := tt.AccessByRole(ui.RoleButton, "Demo edition"); !ok || !control.Disabled {
+		t.Fatalf("Demo edition is not disabled: %+v", control)
+	}
+	// Tools are listed as plain text, not as permanently disabled buttons.
+	for _, label := range []string{"SaveKit", "Native HBLauncher", "Modloader"} {
+		if !tt.HasText(label) {
+			t.Fatalf("%s is not listed: %q", label, tt.Texts())
+		}
+		if _, ok := tt.AccessByRole(ui.RoleButton, label); ok {
+			t.Fatalf("%s is shown as a button", label)
 		}
 	}
 	if err := tt.Click("Developer options"); err != nil {

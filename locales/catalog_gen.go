@@ -472,11 +472,11 @@ func (msgs Messages) KeepFiles() string {
 	return Catalog.Format(msgs.locale, "keepFiles", nil)
 }
 
-// DiagnosticsFailed says "Diagnostics action could not be completed. Cleanup requires no session lease; a live or unknown owner cannot be clear…"
+// DiagnosticsFailed says "Diagnostics action could not be completed. If a session is running, end it, then try again."
 // in the language the app shows.
 func DiagnosticsFailed() string { return In(i18n.Locale()).DiagnosticsFailed() }
 
-// DiagnosticsFailed says "Diagnostics action could not be completed. Cleanup requires no session lease; a live or unknown owner cannot be clear…"
+// DiagnosticsFailed says "Diagnostics action could not be completed. If a session is running, end it, then try again."
 // in the language of msgs.
 func (msgs Messages) DiagnosticsFailed() string {
 	return Catalog.Format(msgs.locale, "diagnosticsFailed", nil)
@@ -1052,11 +1052,11 @@ func (msgs Messages) ApplyBeforeLaunch() string {
 	return Catalog.Format(msgs.locale, "applyBeforeLaunch", nil)
 }
 
-// ChooseKnownHost says "Choose a host under Developer options in Settings. The saved host is not in the pinned manifest."
+// ChooseKnownHost says "Choose a host under Developer options in Settings. The saved host is no longer supported."
 // in the language the app shows.
 func ChooseKnownHost() string { return In(i18n.Locale()).ChooseKnownHost() }
 
-// ChooseKnownHost says "Choose a host under Developer options in Settings. The saved host is not in the pinned manifest."
+// ChooseKnownHost says "Choose a host under Developer options in Settings. The saved host is no longer supported."
 // in the language of msgs.
 func (msgs Messages) ChooseKnownHost() string {
 	return Catalog.Format(msgs.locale, "chooseKnownHost", nil)
@@ -1554,11 +1554,11 @@ func (msgs Messages) SaveKitIntro() string {
 	return Catalog.Format(msgs.locale, "saveKitIntro", nil)
 }
 
-// SaveKitNeedLease says "SaveKit needs a verified session with a live retained RPC lease on a SaveKit-capable host."
+// SaveKitNeedLease says "SaveKit needs a verified session that is still open on the console, on a host that supports SaveKit."
 // in the language the app shows.
 func SaveKitNeedLease() string { return In(i18n.Locale()).SaveKitNeedLease() }
 
-// SaveKitNeedLease says "SaveKit needs a verified session with a live retained RPC lease on a SaveKit-capable host."
+// SaveKitNeedLease says "SaveKit needs a verified session that is still open on the console, on a host that supports SaveKit."
 // in the language of msgs.
 func (msgs Messages) SaveKitNeedLease() string {
 	return Catalog.Format(msgs.locale, "saveKitNeedLease", nil)
@@ -2044,16 +2044,6 @@ func (msgs Messages) SaveKitBack() string {
 	return Catalog.Format(msgs.locale, "saveKitBack", nil)
 }
 
-// HeldRPC says "Retained RPC"
-// in the language the app shows.
-func HeldRPC() string { return In(i18n.Locale()).HeldRPC() }
-
-// HeldRPC says "Retained RPC"
-// in the language of msgs.
-func (msgs Messages) HeldRPC() string {
-	return Catalog.Format(msgs.locale, "heldRPC", nil)
-}
-
 // DemoEdition says "Demo edition"
 // in the language the app shows.
 func DemoEdition() string { return In(i18n.Locale()).DemoEdition() }
@@ -2104,11 +2094,11 @@ func (msgs Messages) HostUnsupported() string {
 	return Catalog.Format(msgs.locale, "hostUnsupported", nil)
 }
 
-// RequiresVerifiedSession says "Requires a verified retained-RPC session and the tool adapter."
+// RequiresVerifiedSession says "Available after a verified session is open on the console."
 // in the language the app shows.
 func RequiresVerifiedSession() string { return In(i18n.Locale()).RequiresVerifiedSession() }
 
-// RequiresVerifiedSession says "Requires a verified retained-RPC session and the tool adapter."
+// RequiresVerifiedSession says "Available after a verified session is open on the console."
 // in the language of msgs.
 func (msgs Messages) RequiresVerifiedSession() string {
 	return Catalog.Format(msgs.locale, "requiresVerifiedSession", nil)
@@ -2165,13 +2155,13 @@ func (msgs Messages) NoSession() string {
 // AboutBuild says "About this build"
 // in the language the app shows.
 //
-// Toggle the development build limitations.
+// CLI help for the about and updates commands.
 func AboutBuild() string { return In(i18n.Locale()).AboutBuild() }
 
 // AboutBuild says "About this build"
 // in the language of msgs.
 //
-// Toggle the development build limitations.
+// CLI help for the about and updates commands.
 func (msgs Messages) AboutBuild() string {
 	return Catalog.Format(msgs.locale, "aboutBuild", nil)
 }
@@ -2424,20 +2414,6 @@ func ConfirmSaved() string { return In(i18n.Locale()).ConfirmSaved() }
 // in the language of msgs.
 func (msgs Messages) ConfirmSaved() string {
 	return Catalog.Format(msgs.locale, "confirmSaved", nil)
-}
-
-// BuildLimitations says "Development shell. Console workflows are not available yet."
-// in the language the app shows.
-//
-// Honest scope of the initial scaffold.
-func BuildLimitations() string { return In(i18n.Locale()).BuildLimitations() }
-
-// BuildLimitations says "Development shell. Console workflows are not available yet."
-// in the language of msgs.
-//
-// Honest scope of the initial scaffold.
-func (msgs Messages) BuildLimitations() string {
-	return Catalog.Format(msgs.locale, "buildLimitations", nil)
 }
 
 // DriverSetup says "Review USB driver setup"
@@ -3684,11 +3660,11 @@ func (msgs Messages) DynUsbPowerStepAction() string {
 	return Catalog.Format(msgs.locale, "dynUsbPowerStepAction", nil)
 }
 
-// DynRtNodeVerified says "Bundled Node runtime integrity verified."
+// DynRtNodeVerified says "App files verified."
 // in the language the app shows.
 func DynRtNodeVerified() string { return In(i18n.Locale()).DynRtNodeVerified() }
 
-// DynRtNodeVerified says "Bundled Node runtime integrity verified."
+// DynRtNodeVerified says "App files verified."
 // in the language of msgs.
 func (msgs Messages) DynRtNodeVerified() string {
 	return Catalog.Format(msgs.locale, "dynRtNodeVerified", nil)
