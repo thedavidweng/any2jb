@@ -92,10 +92,10 @@ func (c *commandLine) addSettings(root *cobra.Command) {
 	set.Flags().StringVar(&usb, "usb", "", locales.UsbKeyboardTitle())
 	c.static(group, "profiles", locales.HostProfile(), func(*cobra.Command, []string) error { return c.print(c.app.Manifest.Profiles) })
 	c.static(group, "developer", locales.DeveloperOptions(), func(*cobra.Command, []string) error {
-		return c.print(locales.DeveloperStaged() + "\nANY2JB_DEVELOPER_CONFIG\n" + locales.BuildLimitations())
+		return c.print(locales.DeveloperStaged() + "\nANY2JB_DEVELOPER_CONFIG")
 	})
 	c.static(group, "about", locales.AboutBuild(), func(*cobra.Command, []string) error {
-		return c.print(mygo.App.Version() + "\n" + locales.BuildLimitations())
+		return c.print(mygo.App.Version())
 	})
 	c.static(group, "updates", locales.AboutBuild(), func(*cobra.Command, []string) error {
 		result, err := mygo.Updater.Check(context.Background())

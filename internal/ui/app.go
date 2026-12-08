@@ -37,7 +37,6 @@ type app struct {
 	saveKit            saveKitPanel
 	launcherPanel      launcherPanel
 	driverPanel        driverPanel
-	about              bool
 	aboutMD            markdown.Options
 	applyLocale        func(string)
 	restart            restartUI

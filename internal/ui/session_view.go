@@ -82,9 +82,6 @@ func (a *app) sessionView(c *ui.Context) {
 			ui.Collapsible(c.Key("verified-details"), locales.DetailsLabel(), &a.flow.evidence, func() {
 				panelBody(c, func() {
 					ui.Text(c, evidence)
-					if s.Stage == session.RetainedRPC {
-						muted(c, locales.ToolsLeaseDetail())
-					}
 				})
 			})
 		})

@@ -85,7 +85,7 @@ func TestSaveKitControlsNeedAHeldLease(t *testing.T) {
 	adapter := &fakeToolAdapter{}
 	a := saveKitApp(t, f, adapter)
 	tt := ui.NewTester(a.saveKitView, 720, 1400)
-	if !tt.HasText("SaveKit needs a verified session with a live retained RPC lease on a SaveKit-capable host.") {
+	if !tt.HasText("SaveKit needs a verified session that is still open on the console, on a host that supports SaveKit.") {
 		t.Fatal(tt.Texts())
 	}
 	for _, label := range []string{
