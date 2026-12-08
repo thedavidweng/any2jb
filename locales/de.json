@@ -563,7 +563,6 @@
   "stopExplains": "„Stopp“ beendet den Versuch, nachdem bereits Eingaben an die Konsole gesendet wurden. Der Zustand der Konsole ist danach unbestimmt, daher müssen Sie die Konsole vor einem erneuten Versuch neu starten.",
   "verifiedSummary": "Diese Sitzung ist verifiziert.",
   "verifiedHeldSummary": "Diese Sitzung ist verifiziert und auf der Konsole noch geöffnet.",
-  "toolsLeaseDetail": "Genauer: Ein aktiver, beibehaltener RPC-Lease, der diesem verifizierten Durchlauf gehört, oder eine Anbindung an eine bestehende verifizierte Sitzung.",
   "appDescriptionShort": "Switch 2-Sitzungsmanager",
   "selectionBlocked": "Prüfen Sie die Voraussetzungen dieser Route, bevor Sie fortfahren.",
   "routeCheckListTitle": "Diese Route benötigt:",

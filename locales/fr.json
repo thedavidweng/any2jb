@@ -563,7 +563,6 @@
   "stopExplains": "Arrêter met fin à la tentative après que des entrées ont déjà atteint la console. L'état de la console ne pouvant plus être connu par la suite, vous devez redémarrer la console avant toute nouvelle tentative.",
   "verifiedSummary": "Cette session est vérifiée.",
   "verifiedHeldSummary": "Cette session est vérifiée et toujours ouverte sur la console.",
-  "toolsLeaseDetail": "Plus précisément : un bail RPC conservé et actif détenu par cette exécution vérifiée, ou un rattachement à une session vérifiée existante.",
   "appDescriptionShort": "Gestionnaire de session Switch 2",
   "selectionBlocked": "Vérifiez les prérequis de cet itinéraire avant de continuer.",
   "routeCheckListTitle": "Cet itinéraire nécessite :",

@@ -563,7 +563,6 @@
   "stopExplains": "Detener finaliza el intento después de que los datos de entrada ya llegaron a la consola. El estado de la consola no se puede saber posteriormente, por lo que debes reiniciar la consola antes de otro intento.",
   "verifiedSummary": "Esta sesión está verificada.",
   "verifiedHeldSummary": "Esta sesión está verificada y sigue abierta en la consola.",
-  "toolsLeaseDetail": "Exactamente: una concesión RPC retenida activa propiedad de esta ejecución verificada, o una conexión a una sesión verificada existente.",
   "appDescriptionShort": "Administrador de sesiones de Switch 2",
   "selectionBlocked": "Verifica los requisitos de esta ruta antes de continuar.",
   "routeCheckListTitle": "Esta ruta necesita:",

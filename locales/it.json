@@ -563,7 +563,6 @@
   "stopExplains": "Interrompi termina il tentativo dopo che l'input ha già raggiunto la console. Lo stato della console non può essere noto in seguito, pertanto è necessario riavviare la console prima di un altro tentativo.",
   "verifiedSummary": "Questa sessione è verificata.",
   "verifiedHeldSummary": "Questa sessione è verificata e ancora aperta sulla console.",
-  "toolsLeaseDetail": "Nello specifico: un lease RPC attivo conservato di proprietà di questa esecuzione verificata, oppure un collegamento a una sessione verificata esistente.",
   "appDescriptionShort": "Gestore sessioni per Switch 2",
   "selectionBlocked": "Verifica i requisiti di questo percorso prima di continuare.",
   "routeCheckListTitle": "Questo percorso richiede:",

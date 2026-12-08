@@ -563,7 +563,6 @@
   "stopExplains": "Zatrzymaj kończy próbę po tym, jak dane wejściowe dotarły już do konsoli. Stan konsoli nie jest później znany, dlatego przed kolejną próbą należy ją ponownie uruchomić.",
   "verifiedSummary": "Ta sesja została zweryfikowana.",
   "verifiedHeldSummary": "Ta sesja została zweryfikowana i jest nadal otwarta na konsoli.",
-  "toolsLeaseDetail": "Dokładnie: aktywna, zachowana dzierżawa RPC należąca do tego zweryfikowanego uruchomienia lub dołączenie do istniejącej zweryfikowanej sesji.",
   "appDescriptionShort": "Menedżer sesji Switch 2",
   "selectionBlocked": "Sprawdź wymagania tej ścieżki przed kontynuowaniem.",
   "routeCheckListTitle": "Ta ścieżka wymaga:",

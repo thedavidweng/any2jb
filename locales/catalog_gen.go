@@ -5716,16 +5716,6 @@ func (msgs Messages) VerifiedHeldSummary() string {
 	return Catalog.Format(msgs.locale, "verifiedHeldSummary", nil)
 }
 
-// ToolsLeaseDetail says "Exactly: a live retained RPC lease owned by this verified run, or an attachment to an existing verified session."
-// in the language the app shows.
-func ToolsLeaseDetail() string { return In(i18n.Locale()).ToolsLeaseDetail() }
-
-// ToolsLeaseDetail says "Exactly: a live retained RPC lease owned by this verified run, or an attachment to an existing verified session."
-// in the language of msgs.
-func (msgs Messages) ToolsLeaseDetail() string {
-	return Catalog.Format(msgs.locale, "toolsLeaseDetail", nil)
-}
-
 // AppDescriptionShort says "Switch 2 session manager"
 // in the language the app shows.
 func AppDescriptionShort() string { return In(i18n.Locale()).AppDescriptionShort() }

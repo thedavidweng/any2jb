@@ -563,7 +563,6 @@
   "stopExplains": "「停止」會在輸入內容已傳送至主機後結束嘗試。此後將無法得知主機狀態，因此在進行下一次嘗試前必須先將主機重新開機。",
   "verifiedSummary": "此工作階段已通過驗證。",
   "verifiedHeldSummary": "此工作階段已通過驗證，並仍在主機上保持開啟。",
-  "toolsLeaseDetail": "精確而言：由本次已驗證執行所持有的即時保留 RPC 租用，或連線至現有已驗證的工作階段。",
   "appDescriptionShort": "Switch 2 工作階段管理工具",
   "selectionBlocked": "繼續之前，請先檢查此路線的必要條件。",
   "routeCheckListTitle": "此路線需要：",

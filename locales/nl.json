@@ -563,7 +563,6 @@
   "stopExplains": "Stoppen beëindigt de poging nadat invoer de console al heeft bereikt. De status van de console is daarna onbekend, dus je moet de console opnieuw opstarten voor een nieuwe poging.",
   "verifiedSummary": "Deze sessie is geverifieerd.",
   "verifiedHeldSummary": "Deze sessie is geverifieerd en nog geopend op de console.",
-  "toolsLeaseDetail": "Precies: een actieve behouden RPC-lease die eigendom is van deze geverifieerde run, of een koppeling met een bestaande geverifieerde sessie.",
   "appDescriptionShort": "Sessiebeheerder voor Switch 2",
   "selectionBlocked": "Controleer de vereisten van deze route voordat je doorgaat.",
   "routeCheckListTitle": "Deze route vereist:",

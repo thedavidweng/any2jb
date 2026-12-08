@@ -563,7 +563,6 @@
   "stopExplains": "「停止」すると、入力が既に本体へ到達した後に試行を終了します。その後の本体の状態は不明となるため、再試行する前に本体を再起動する必要があります。",
   "verifiedSummary": "このセッションは検証済みです。",
   "verifiedHeldSummary": "このセッションは検証済みで、本体上で開いたままになっています。",
-  "toolsLeaseDetail": "正確には、この検証済み実行が所有するアクティブで保持されたRPCリース、または既存の検証済みセッションへのアタッチです。",
   "appDescriptionShort": "Switch 2 セッションマネージャー",
   "selectionBlocked": "続行する前にこのルートの要件を確認してください。",
   "routeCheckListTitle": "このルートに必要な項目:",

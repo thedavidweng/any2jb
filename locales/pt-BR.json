@@ -563,7 +563,6 @@
   "stopExplains": "Parar encerra a tentativa após os comandos já terem sido enviados ao console. O estado do console não poderá ser conhecido depois disso, portanto você deverá reiniciar o console antes de tentar novamente.",
   "verifiedSummary": "Esta sessão está verificada.",
   "verifiedHeldSummary": "Esta sessão está verificada e ainda aberta no console.",
-  "toolsLeaseDetail": "Exatamente: uma concessão RPC retida ativa pertencente a esta execução verificada ou uma anexação a uma sessão verificada existente.",
   "appDescriptionShort": "Gerenciador de sessões do Switch 2",
   "selectionBlocked": "Verifique os requisitos desta rota antes de continuar.",
   "routeCheckListTitle": "Esta rota necessita de:",

@@ -563,7 +563,6 @@
   "stopExplains": "“停止”会在输入已送到游戏机之后结束本次尝试。此后无法得知游戏机的状态，因此再次尝试前必须重启游戏机。",
   "verifiedSummary": "本次会话已验证。",
   "verifiedHeldSummary": "本次会话已验证，仍在游戏机上保持打开。",
-  "toolsLeaseDetail": "准确地说：由本次已验证运行持有的实时保留 RPC 租约，或与现有已验证会话的连接。",
   "appDescriptionShort": "Switch 2 会话管理器",
   "selectionBlocked": "请先检查该路线的要求，再继续。",
   "routeCheckListTitle": "该路线需要：",
