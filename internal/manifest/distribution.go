@@ -45,15 +45,11 @@ func (d Distribution) Permitted() bool { return d.Decision == "may-ship" }
 
 // DistributionFor supplies the reason to show for an unavailable UI entry.
 func (m *Manifest) DistributionFor(id string) (Distribution, error) {
-	for _, p := range m.Profiles {
-		if p.ID == id {
-			return p.Distribution, nil
-		}
+	if i := m.profileByID(id); i >= 0 {
+		return m.Profiles[i].Distribution, nil
 	}
-	for _, c := range m.Components {
-		if c.ID == id {
-			return c.Distribution, nil
-		}
+	if i := m.componentByID(id); i >= 0 {
+		return m.Components[i].Distribution, nil
 	}
 	return Distribution{}, fmt.Errorf("unrecorded distribution component %q", id)
 }
@@ -152,16 +148,22 @@ func (m *Manifest) CheckPackageMergedForPlatform(root, platform string) error {
 }
 
 func (m *Manifest) checkPackage(root string, generated func(string) bool) error {
+	unbundledPaths := make(map[string]bool, len(m.Components))
+	for _, n := range m.Components {
+		if n.Distribution.Bundled {
+			continue
+		}
+		unbundledPaths[n.Path] = true
+		unbundledPaths[stripOverlayPrefix(n.Path)] = true
+	}
 	checkNotice := func(id, notice string) error {
 		notice = strings.TrimSpace(notice)
 		if notice == "" {
 			return fmt.Errorf("bundled component %s has no third-party notice", id)
 		}
 		for _, name := range strings.Fields(notice) {
-			for _, n := range m.Components {
-				if (n.Path == name || stripOverlayPrefix(n.Path) == name) && !n.Distribution.Bundled {
-					return fmt.Errorf("bundled component %s names notice file %s, which is not bundled", id, name)
-				}
+			if unbundledPaths[name] {
+				return fmt.Errorf("bundled component %s names notice file %s, which is not bundled", id, name)
 			}
 		}
 		return nil
@@ -286,6 +288,9 @@ func (m *Manifest) checkPackage(root string, generated func(string) bool) error 
 				return fmt.Errorf("package contains %s: %s (%s)", c.ID, c.Distribution.Decision, c.Distribution.Reason)
 			}
 			if c.Source == nil {
+				if allowed[name] {
+					return nil
+				}
 				if c.PackagedGzip != "" && name == c.PackagedGzip {
 					_, err := verifyGzipFile(root, c.ID, name, c.SHA256)
 					return err

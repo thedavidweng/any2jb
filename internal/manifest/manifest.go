@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
 //go:embed profiles.json*
@@ -37,6 +38,95 @@ type Manifest struct {
 	Default    string          `json:"default"`
 	Profiles   []Profile       `json:"profiles"`
 	Components []Component     `json:"components"`
+
+	componentIndex map[string]int
+	profileIndex   map[string]int
+	componentCount int
+	profileCount   int
+}
+
+func (m *Manifest) componentByID(id string) int {
+	if m.componentIndex != nil && len(m.Components) == m.componentCount {
+		if i, ok := m.componentIndex[id]; ok && i < len(m.Components) && m.Components[i].ID == id {
+			return i
+		}
+	}
+	for i := range m.Components {
+		if m.Components[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *Manifest) profileByID(id string) int {
+	if m.profileIndex != nil && len(m.Profiles) == m.profileCount {
+		if i, ok := m.profileIndex[id]; ok && i < len(m.Profiles) && m.Profiles[i].ID == id {
+			return i
+		}
+	}
+	for i := range m.Profiles {
+		if m.Profiles[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *Manifest) buildIndex() {
+	m.componentIndex = make(map[string]int, len(m.Components))
+	for i := range m.Components {
+		m.componentIndex[m.Components[i].ID] = i
+	}
+	m.componentCount = len(m.Components)
+	m.profileIndex = make(map[string]int, len(m.Profiles))
+	for i := range m.Profiles {
+		m.profileIndex[m.Profiles[i].ID] = i
+	}
+	m.profileCount = len(m.Profiles)
+}
+
+func cloneManifest(src *Manifest) *Manifest {
+	m := *src
+	m.Reference = slices.Clone(src.Reference)
+	m.Runtime.Helpers = slices.Clone(src.Runtime.Helpers)
+	if src.Runtime.Targets != nil {
+		targets := make(map[string]RuntimeTarget, len(src.Runtime.Targets))
+		for k, v := range src.Runtime.Targets {
+			targets[k] = v
+		}
+		m.Runtime.Targets = targets
+	}
+	m.Profiles = slices.Clone(src.Profiles)
+	for i := range m.Profiles {
+		m.Profiles[i].SupportedSmileBASIC = slices.Clone(src.Profiles[i].SupportedSmileBASIC)
+	}
+	m.Components = slices.Clone(src.Components)
+	for i := range m.Components {
+		if l := src.Components[i].Launcher; l != nil {
+			launcher := *l
+			launcher.Versions = slices.Clone(l.Versions)
+			launcher.Core = slices.Clone(l.Core)
+			m.Components[i].Launcher = &launcher
+		}
+		if s := src.Components[i].Source; s != nil {
+			toolSource := *s
+			if s.Extra != nil {
+				toolSource.Extra = make(map[string]string, len(s.Extra))
+				for k, v := range s.Extra {
+					toolSource.Extra[k] = v
+				}
+			}
+			if s.Embedded != nil {
+				toolSource.Embedded = make(map[string]string, len(s.Embedded))
+				for k, v := range s.Embedded {
+					toolSource.Embedded[k] = v
+				}
+			}
+			m.Components[i].Source = &toolSource
+		}
+	}
+	return &m
 }
 
 // ReferenceSource pins the upstream reference repository and archive used to
@@ -225,28 +315,49 @@ type LauncherSave struct {
 // Load reads the canonical manifest embedded at build time. When
 // prepare-runtime compiled Darwin C helpers on the current Xcode toolchain,
 // profiles.json.built embeds those verified Mach-O digests alongside profiles.json.
+// The parsed template is cached once and each call returns an isolated deep clone.
 func Load() (*Manifest, error) {
+	loadOnce.Do(loadTemplate)
+	if loadErr != nil {
+		return nil, loadErr
+	}
+	return cloneManifest(loadTemplateManifest), nil
+}
+
+var (
+	loadOnce             sync.Once
+	loadTemplateManifest *Manifest
+	loadErr              error
+)
+
+func loadTemplate() {
 	canonical, err := embeddedFS.ReadFile("profiles.json")
 	if err != nil {
-		return nil, err
+		loadErr = err
+		return
 	}
 	var m Manifest
 	if err := json.Unmarshal(canonical, &m); err != nil {
-		return nil, err
+		loadErr = err
+		return
 	}
 	built, err := embeddedFS.ReadFile(builtDarwinDigestsName)
 	if err == nil {
 		var digests map[string]string
 		if err := json.Unmarshal(built, &digests); err != nil {
-			return nil, fmt.Errorf("invalid embedded %s: %w", builtDarwinDigestsName, err)
+			loadErr = fmt.Errorf("invalid embedded %s: %w", builtDarwinDigestsName, err)
+			return
 		}
 		if err := m.ApplyCompiledDarwinDigests(digests); err != nil {
-			return nil, err
+			loadErr = err
+			return
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+		loadErr = err
+		return
 	}
-	return &m, nil
+	m.buildIndex()
+	loadTemplateManifest = &m
 }
 
 // ApplyCompiledDarwinDigests records SHA-256 digests produced from the
@@ -315,10 +426,8 @@ type UnknownProfileError struct{ ID string }
 func (e *UnknownProfileError) Error() string { return fmt.Sprintf("unknown host profile %q", e.ID) }
 
 func (m *Manifest) Profile(id string) (Profile, error) {
-	for _, p := range m.Profiles {
-		if p.ID == id {
-			return p, nil
-		}
+	if i := m.profileByID(id); i >= 0 {
+		return m.Profiles[i], nil
 	}
 	return Profile{}, &UnknownProfileError{ID: id}
 }
