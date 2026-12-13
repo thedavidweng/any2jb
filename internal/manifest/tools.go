@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path"
 	"slices"
 	"strings"
@@ -29,10 +28,8 @@ type ToolSource struct {
 
 // ToolComponent returns a component that records a tool source tree.
 func (m *Manifest) ToolComponent(id string) (Component, error) {
-	for _, c := range m.Components {
-		if c.ID == id && c.Source != nil {
-			return c, nil
-		}
+	if i := m.componentByID(id); i >= 0 && m.Components[i].Source != nil {
+		return m.Components[i], nil
 	}
 	return Component{}, fmt.Errorf("unrecorded tool source %q", id)
 }
@@ -63,13 +60,18 @@ func (m *Manifest) ToolSourceFiles(root, id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	state, err := newVerifyState(root)
+	if err != nil {
+		return nil, &IntegrityError{Component: id, Path: c.Path, Err: err}
+	}
+	defer state.close()
 	files := []string{c.Path}
 	if c.Source.Format == "selected-files" {
 		// No whole-tree inventory exists; the component path is the recorded
 		// notice and Extra names every file the stage may copy. The tree keeps
 		// its other files (write entrypoints excluded from a read-only stage),
 		// so only recorded names are verified, never walked.
-		if _, err := verifyFile(root, id, c.Path, c.SHA256); err != nil {
+		if _, err := verifyFileStream(state, id, c.Path, c.SHA256); err != nil {
 			return nil, err
 		}
 		if !fs.ValidPath(c.Source.Directory) || strings.Contains(c.Source.Directory, `\`) {
@@ -92,7 +94,7 @@ func (m *Manifest) ToolSourceFiles(root, id string) ([]string, error) {
 				return nil, &IntegrityError{Component: id, Path: c.Path, Err: errors.New("component anchor missing from its embedded inventory")}
 			}
 		} else {
-			inventory, err := verifyFile(root, id, c.Path, c.SHA256)
+			inventory, err := verifyFileStream(state, id, c.Path, c.SHA256)
 			if err != nil {
 				return nil, err
 			}
@@ -115,7 +117,7 @@ func (m *Manifest) ToolSourceFiles(root, id string) ([]string, error) {
 			if c.Source.Format != "embedded" {
 				full = path.Join(c.Source.Directory, name)
 			}
-			if _, err := verifyFile(root, id, full, digest); err != nil {
+			if _, err := verifyFileStream(state, id, full, digest); err != nil {
 				return nil, err
 			}
 			files = append(files, full)
@@ -125,7 +127,7 @@ func (m *Manifest) ToolSourceFiles(root, id string) ([]string, error) {
 		if !fs.ValidPath(name) || strings.ContainsAny(name, "\\\r") {
 			return nil, &IntegrityError{Component: id, Path: c.Path, Err: fmt.Errorf("invalid recorded file %q", name)}
 		}
-		if _, err := verifyFile(root, id, name, digest); err != nil {
+		if _, err := verifyFileStream(state, id, name, digest); err != nil {
 			return nil, err
 		}
 		files = append(files, name)
@@ -133,7 +135,7 @@ func (m *Manifest) ToolSourceFiles(root, id string) ([]string, error) {
 	slices.Sort(files)
 	files = slices.Compact(files)
 	if c.Source.Format != "selected-files" {
-		if err := refuseUnrecorded(root, c, files); err != nil {
+		if err := refuseUnrecorded(state, c, files); err != nil {
 			return nil, err
 		}
 	}
@@ -169,18 +171,13 @@ func (s *ToolSource) parse(inventory []byte) (map[string]string, error) {
 	return recorded, nil
 }
 
-func refuseUnrecorded(root string, c Component, files []string) error {
+func refuseUnrecorded(state *verifyState, c Component, files []string) error {
 	if c.Source.Directory == "" {
 		// An embedded inventory without a directory records scattered files
 		// explicitly; there is no tree to walk.
 		return nil
 	}
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		return &IntegrityError{Component: c.ID, Path: c.Source.Directory, Err: err}
-	}
-	defer dir.Close()
-	err = fs.WalkDir(dir.FS(), c.Source.Directory, func(name string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(state.root.FS(), c.Source.Directory, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -190,7 +187,7 @@ func refuseUnrecorded(root string, c Component, files []string) error {
 		if !entry.Type().IsRegular() {
 			return fmt.Errorf("non-regular tool source file: %s", name)
 		}
-		if !slices.Contains(files, name) {
+		if _, found := slices.BinarySearch(files, name); !found {
 			return fmt.Errorf("unrecorded tool source file: %s", name)
 		}
 		return nil
