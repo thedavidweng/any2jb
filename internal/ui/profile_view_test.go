@@ -42,6 +42,9 @@ func TestHostOptionsAreDisclosedAndCapabilitiesExplained(t *testing.T) {
 			t.Fatalf("%s is shown as a button", label)
 		}
 	}
+	if tt.HasText("Retained RPC") {
+		t.Fatal("Retained RPC is still rendered")
+	}
 	if err := tt.Click("Developer options"); err != nil {
 		t.Fatal(err)
 	}

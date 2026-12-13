@@ -472,11 +472,11 @@ func (msgs Messages) KeepFiles() string {
 	return Catalog.Format(msgs.locale, "keepFiles", nil)
 }
 
-// DiagnosticsFailed says "Diagnostics action could not be completed. If a session is running, end it, then try again."
+// DiagnosticsFailed says "Diagnostics action could not be completed. Return to the session view, confirm the console restart, then try again."
 // in the language the app shows.
 func DiagnosticsFailed() string { return In(i18n.Locale()).DiagnosticsFailed() }
 
-// DiagnosticsFailed says "Diagnostics action could not be completed. If a session is running, end it, then try again."
+// DiagnosticsFailed says "Diagnostics action could not be completed. Return to the session view, confirm the console restart, then try again."
 // in the language of msgs.
 func (msgs Messages) DiagnosticsFailed() string {
 	return Catalog.Format(msgs.locale, "diagnosticsFailed", nil)
@@ -2094,11 +2094,11 @@ func (msgs Messages) HostUnsupported() string {
 	return Catalog.Format(msgs.locale, "hostUnsupported", nil)
 }
 
-// RequiresVerifiedSession says "Available after a verified session is open on the console."
+// RequiresVerifiedSession says "Available after a verified session is open on the console and the tool's plugin is installed."
 // in the language the app shows.
 func RequiresVerifiedSession() string { return In(i18n.Locale()).RequiresVerifiedSession() }
 
-// RequiresVerifiedSession says "Available after a verified session is open on the console."
+// RequiresVerifiedSession says "Available after a verified session is open on the console and the tool's plugin is installed."
 // in the language of msgs.
 func (msgs Messages) RequiresVerifiedSession() string {
 	return Catalog.Format(msgs.locale, "requiresVerifiedSession", nil)
@@ -3660,11 +3660,11 @@ func (msgs Messages) DynUsbPowerStepAction() string {
 	return Catalog.Format(msgs.locale, "dynUsbPowerStepAction", nil)
 }
 
-// DynRtNodeVerified says "App files verified."
+// DynRtNodeVerified says "Runtime files verified."
 // in the language the app shows.
 func DynRtNodeVerified() string { return In(i18n.Locale()).DynRtNodeVerified() }
 
-// DynRtNodeVerified says "App files verified."
+// DynRtNodeVerified says "Runtime files verified."
 // in the language of msgs.
 func (msgs Messages) DynRtNodeVerified() string {
 	return Catalog.Format(msgs.locale, "dynRtNodeVerified", nil)
