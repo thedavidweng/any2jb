@@ -12,6 +12,13 @@ import (
 	"github.com/thedavidweng/any2jb/locales"
 )
 
+func (c *commandLine) printResult(value any, err error) error {
+	if err != nil {
+		return err
+	}
+	return c.print(value)
+}
+
 func (c *commandLine) addUtilities(root *cobra.Command) {
 	c.addArtemis(root)
 	c.addNXFormat(root)
@@ -65,27 +72,15 @@ func (c *commandLine) addArtemis(root *cobra.Command) {
 	})
 
 	c.command(group, "status", locales.ArtemisStatus(), false, func(*cobra.Command, []string) error {
-		res, err := c.app.ArtemisClient(port).Status(context.Background(), c.resolveConsoleHost(consoleHost))
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		return c.printResult(c.app.ArtemisClient(port).Status(context.Background(), c.resolveConsoleHost(consoleHost)))
 	})
 
 	c.command(group, "health", locales.ArtemisHealth(), false, func(*cobra.Command, []string) error {
-		res, err := c.app.ArtemisClient(port).Health(context.Background(), c.resolveConsoleHost(consoleHost))
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		return c.printResult(c.app.ArtemisClient(port).Health(context.Background(), c.resolveConsoleHost(consoleHost)))
 	})
 
 	c.command(group, "probe", locales.ArtemisProbe(), false, func(*cobra.Command, []string) error {
-		res, err := c.app.ArtemisClient(port).Probe(context.Background(), c.resolveConsoleHost(consoleHost))
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		return c.printResult(c.app.ArtemisClient(port).Probe(context.Background(), c.resolveConsoleHost(consoleHost)))
 	})
 
 	var subnet string
@@ -94,37 +89,25 @@ func (c *commandLine) addArtemis(root *cobra.Command) {
 		if target == "" {
 			target = defaultSubnet24(c.resolveLocalHost(consoleHost))
 		}
-		res, err := c.app.ArtemisClient(port).Discover(context.Background(), target)
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		return c.printResult(c.app.ArtemisClient(port).Discover(context.Background(), target))
 	})
 	discoverCmd.Flags().StringVar(&subnet, "subnet", "", locales.ArtemisSubnet())
 
 	var statPath string
 	statCmd := c.command(group, "stat", locales.ArtemisStat(), false, func(*cobra.Command, []string) error {
-		res, err := c.app.ArtemisClient(port).Stat(context.Background(), c.resolveConsoleHost(consoleHost), statPath)
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		return c.printResult(c.app.ArtemisClient(port).Stat(context.Background(), c.resolveConsoleHost(consoleHost), statPath))
 	})
 	statCmd.Flags().StringVar(&statPath, "path", "", locales.ArtemisRemotePath())
 
 	var getPath, getOut string
 	var getOverwrite bool
 	getCmd := c.command(group, "get", locales.ArtemisGet(), false, func(*cobra.Command, []string) error {
-		res, err := c.app.ArtemisClient(port).Get(context.Background(), artemis.GetRequest{
+		return c.printResult(c.app.ArtemisClient(port).Get(context.Background(), artemis.GetRequest{
 			Host:      c.resolveConsoleHost(consoleHost),
 			Path:      getPath,
 			Out:       getOut,
 			Overwrite: getOverwrite,
-		})
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		}))
 	})
 	getCmd.Flags().StringVar(&getPath, "path", "", locales.ArtemisRemotePath())
 	getCmd.Flags().StringVar(&getOut, "out", "", locales.ArtemisLocalPath())
@@ -135,16 +118,12 @@ func (c *commandLine) addArtemis(root *cobra.Command) {
 		if err := c.consent(evalConsent, "artemis-eval", locales.ArtemisWriteConsent()); err != nil {
 			return err
 		}
-		res, err := c.app.ArtemisClient(port).Eval(context.Background(), artemis.EvalRequest{
+		return c.printResult(c.app.ArtemisClient(port).Eval(context.Background(), artemis.EvalRequest{
 			Host:                   c.resolveConsoleHost(consoleHost),
 			Code:                   evalCode,
 			File:                   evalFile,
 			ConfirmedArbitraryCode: true,
-		})
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		}))
 	})
 	evalCmd.Flags().StringVar(&evalCode, "code", "", locales.ArtemisLuaCode())
 	evalCmd.Flags().StringVar(&evalFile, "file", "", cliMessage("cliFile"))
@@ -156,18 +135,14 @@ func (c *commandLine) addArtemis(root *cobra.Command) {
 		if err := c.consent(putConsent, "artemis-write", locales.ArtemisWriteConsent()); err != nil {
 			return err
 		}
-		res, err := c.app.ArtemisClient(port).Put(context.Background(), artemis.PutRequest{
+		return c.printResult(c.app.ArtemisClient(port).Put(context.Background(), artemis.PutRequest{
 			Host:              c.resolveConsoleHost(consoleHost),
 			Path:              putPath,
 			In:                putIn,
 			Force:             putForce,
 			Atomic:            putAtomic,
 			ConfirmedMutation: true,
-		})
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		}))
 	})
 	putCmd.Flags().StringVar(&putIn, "in", "", locales.ArtemisLocalPath())
 	putCmd.Flags().StringVar(&putPath, "path", "", locales.ArtemisRemotePath())
@@ -180,15 +155,11 @@ func (c *commandLine) addArtemis(root *cobra.Command) {
 		if err := c.consent(rmConsent, "artemis-delete", locales.ArtemisWriteConsent()); err != nil {
 			return err
 		}
-		res, err := c.app.ArtemisClient(port).Remove(context.Background(), artemis.RemoveRequest{
+		return c.printResult(c.app.ArtemisClient(port).Remove(context.Background(), artemis.RemoveRequest{
 			Host:              c.resolveConsoleHost(consoleHost),
 			Path:              rmPath,
 			ConfirmedMutation: true,
-		})
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		}))
 	})
 	rmCmd.Flags().StringVar(&rmPath, "path", "", locales.ArtemisRemotePath())
 	rmCmd.Flags().StringVar(&rmConsent, "consent", "", cliMessage("cliConsent"))
@@ -196,15 +167,11 @@ func (c *commandLine) addArtemis(root *cobra.Command) {
 	var backupFiles []string
 	var backupOut string
 	backupCmd := c.command(group, "backup", locales.ArtemisBackup(), false, func(*cobra.Command, []string) error {
-		res, err := c.app.ArtemisClient(port).Backup(context.Background(), artemis.BackupRequest{
+		return c.printResult(c.app.ArtemisClient(port).Backup(context.Background(), artemis.BackupRequest{
 			Host:  c.resolveConsoleHost(consoleHost),
 			Files: backupFiles,
 			Dir:   backupOut,
-		})
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		}))
 	})
 	backupCmd.Flags().StringSliceVar(&backupFiles, "path", nil, locales.ArtemisRemotePath())
 	backupCmd.Flags().StringVar(&backupOut, "out", "", locales.ArtemisLocalPath())
@@ -253,11 +220,7 @@ func (c *commandLine) addNXFormat(root *cobra.Command) {
 	root.AddCommand(group)
 
 	c.command(group, "status", locales.NxActionStatus(), false, func(*cobra.Command, []string) error {
-		res, err := c.app.DevToolsConfig().RunNXFormat(context.Background(), devtools.NXFormatRequest{Action: devtools.NXFormatStatus}, nil)
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		return c.printResult(c.app.DevToolsConfig().RunNXFormat(context.Background(), devtools.NXFormatRequest{Action: devtools.NXFormatStatus}, nil))
 	})
 
 	for _, item := range []struct {
@@ -271,29 +234,21 @@ func (c *commandLine) addNXFormat(root *cobra.Command) {
 		var inPath string
 		act := item.action
 		cmd := c.command(group, item.name, locales.UtilTabNXFormat(), false, func(*cobra.Command, []string) error {
-			res, err := c.app.DevToolsConfig().RunNXFormat(context.Background(), devtools.NXFormatRequest{
+			return c.printResult(c.app.DevToolsConfig().RunNXFormat(context.Background(), devtools.NXFormatRequest{
 				Action: act,
 				Input:  inPath,
-			}, nil)
-			if err != nil {
-				return err
-			}
-			return c.print(res)
+			}, nil))
 		})
 		cmd.Flags().StringVar(&inPath, "in", "", locales.NxInput())
 	}
 
 	var packIn, packOut string
 	packCmd := c.command(group, "pack", locales.NxActionPack(), false, func(*cobra.Command, []string) error {
-		res, err := c.app.DevToolsConfig().RunNXFormat(context.Background(), devtools.NXFormatRequest{
+		return c.printResult(c.app.DevToolsConfig().RunNXFormat(context.Background(), devtools.NXFormatRequest{
 			Action: devtools.NXFormatPack,
 			Input:  packIn,
 			Output: packOut,
-		}, nil)
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		}, nil))
 	})
 	packCmd.Flags().StringVar(&packIn, "in", "", locales.NxInput())
 	packCmd.Flags().StringVar(&packOut, "out", "", locales.NxOutput())
@@ -305,15 +260,11 @@ func (c *commandLine) addNSPBox(root *cobra.Command) {
 
 	var req devtools.NSPBoxRequest
 	buildCmd := c.command(group, "build", locales.NspBuild(), false, func(*cobra.Command, []string) error {
-		res, err := c.app.DevToolsConfig().BuildNSP(context.Background(), req, func(ev devtools.NSPBoxEvent) {
+		return c.printResult(c.app.DevToolsConfig().BuildNSP(context.Background(), req, func(ev devtools.NSPBoxEvent) {
 			if ev.Message != "" {
 				c.say(ev.Message)
 			}
-		})
-		if err != nil {
-			return err
-		}
-		return c.print(res)
+		}))
 	})
 	buildCmd.Flags().StringVar(&req.Source, "source", "", locales.NspSource())
 	buildCmd.Flags().StringVar(&req.Output, "out", "", locales.NspOutput())
@@ -340,14 +291,10 @@ func (c *commandLine) addNUP(root *cobra.Command) {
 		var inPath string
 		act := item.action
 		cmd := c.command(group, item.name, locales.UtilTabNUP(), false, func(*cobra.Command, []string) error {
-			res, err := c.app.DevToolsConfig().RunNUP(context.Background(), devtools.NUPRequest{
+			return c.printResult(c.app.DevToolsConfig().RunNUP(context.Background(), devtools.NUPRequest{
 				Action: act,
 				Input:  inPath,
-			})
-			if err != nil {
-				return err
-			}
-			return c.print(res)
+			}))
 		})
 		cmd.Flags().StringVar(&inPath, "in", "", locales.NupInput())
 	}
@@ -362,15 +309,11 @@ func (c *commandLine) addNUP(root *cobra.Command) {
 		var inPath, outPath string
 		act := item.action
 		cmd := c.command(group, item.name, locales.UtilTabNUP(), false, func(*cobra.Command, []string) error {
-			res, err := c.app.DevToolsConfig().RunNUP(context.Background(), devtools.NUPRequest{
+			return c.printResult(c.app.DevToolsConfig().RunNUP(context.Background(), devtools.NUPRequest{
 				Action: act,
 				Input:  inPath,
 				Output: outPath,
-			})
-			if err != nil {
-				return err
-			}
-			return c.print(res)
+			}))
 		})
 		cmd.Flags().StringVar(&inPath, "in", "", locales.NupInput())
 		cmd.Flags().StringVar(&outPath, "out", "", locales.NupOutput())
