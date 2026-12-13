@@ -345,14 +345,6 @@ func (a *app) settingsView(c *ui.Context) {
 			}
 		})
 	}
-	card(c, func() {
-		if inline(ui.Button(c.Key("about"), locales.AboutBuild())).Clicked() {
-			a.about = !a.about
-		}
-		if a.about {
-			muted(c, locales.BuildLimitations())
-		}
-	})
 }
 
 // usbMode is the built-in USB method Continue applies: composite when it was

@@ -44,11 +44,8 @@ func TestShell(t *testing.T) {
 		}
 	}
 	clickManual(t, tt, locales.Settings())
-	if err := tt.Click("About this build"); err != nil {
-		t.Fatal(err)
-	}
-	if !tt.HasText("Development shell. Console workflows are not available yet.") {
-		t.Errorf("missing build limitations: %q", tt.Texts())
+	if tt.HasText("About this build") {
+		t.Errorf("settings still offer the development build note: %q", tt.Texts())
 	}
 }
 
