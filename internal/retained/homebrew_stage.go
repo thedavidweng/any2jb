@@ -7,13 +7,44 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"hash"
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
+	"sync"
 )
+
+type homebrewRuntimeHash struct {
+	path        string
+	dir         string
+	base        string
+	digest      [sha256.Size]byte
+	digestValid bool
+}
+
+type homebrewRuntimeExpectedFile struct {
+	dir         string
+	base        string
+	digest      [sha256.Size]byte
+	digestValid bool
+	index       int
+}
+
+type homebrewRuntimeManifestEntry struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+type homebrewRuntimeManifest struct {
+	LockSHA256        string                         `json:"lockSha256"`
+	FontAdapterSHA256 string                         `json:"fontAdapterSha256"`
+	Files             []homebrewRuntimeManifestEntry `json:"files"`
+}
 
 // VerifyHomebrewRuntime checks a prepared portable runtime against the
 // manifest the pinned prepare script wrote: the exact recorded file set, every
@@ -24,72 +55,205 @@ func VerifyHomebrewRuntime(dir, lockSHA256, adapterSHA256 string) error {
 	if err != nil {
 		return err
 	}
-	var document struct {
-		LockSHA256        string `json:"lockSha256"`
-		FontAdapterSHA256 string `json:"fontAdapterSha256"`
-		Files             []struct {
-			Path   string `json:"path"`
-			SHA256 string `json:"sha256"`
-		} `json:"files"`
-	}
-	if err := json.Unmarshal(data, &document); err != nil || len(document.Files) == 0 {
+	document := &homebrewRuntimeManifest{}
+	if err := json.Unmarshal(data, document); err != nil || len(document.Files) == 0 {
 		return errors.New("invalid homebrew runtime manifest")
 	}
 	if document.LockSHA256 != lockSHA256 || document.FontAdapterSHA256 != adapterSHA256 {
 		return errors.New("the homebrew runtime was prepared from different pinned inputs")
 	}
-	expected := map[string]string{}
-	for _, file := range document.Files {
-		if !fs.ValidPath(file.Path) || expected[file.Path] != "" {
+	expected := make([]homebrewRuntimeExpectedFile, len(document.Files))
+	for index, file := range document.Files {
+		if !fs.ValidPath(file.Path) {
 			return fmt.Errorf("invalid homebrew runtime entry %q", file.Path)
 		}
-		expected[file.Path] = file.SHA256
+		dir, base := path.Split(file.Path)
+		if dir != "" {
+			dir = dir[:len(dir)-1]
+		}
+		digest, digestValid := decodeSHA256Hex(file.SHA256)
+		expected[index] = homebrewRuntimeExpectedFile{dir: dir, base: base, digest: digest, digestValid: digestValid, index: index}
+	}
+	slices.SortFunc(expected, compareHomebrewRuntimeExpected)
+	for i := 1; i < len(expected); i++ {
+		if compareHomebrewRuntimeExpected(expected[i-1], expected[i]) == 0 {
+			return fmt.Errorf("invalid homebrew runtime entry %q", document.Files[expected[i].index].Path)
+		}
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	seen := map[string]bool{}
-	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+	found := make([]bool, len(document.Files))
+	hashes := make([]homebrewRuntimeHash, 0, len(document.Files))
+	if err := scanHomebrewRuntimeDir(root, "", expected, document, found, &hashes); err != nil {
+		return err
+	}
+	slices.SortFunc(hashes, compareHomebrewRuntimeHash)
+	if err := verifyHomebrewRuntimeFiles(root, hashes); err != nil {
+		return err
+	}
+	for index, file := range document.Files {
+		if !found[index] {
+			return fmt.Errorf("missing homebrew runtime file: %s", file.Path)
+		}
+	}
+	return nil
+}
+
+func verifyHomebrewRuntimeFiles(root *os.Root, files []homebrewRuntimeHash) error {
+	workers := 1
+	if len(files) >= 8 {
+		workers = min(runtime.GOMAXPROCS(0), 4, len(files))
+	}
+	if workers == 1 {
+		reader := &streamingReader{}
+		hasher := sha256.New()
+		buf := make([]byte, streamBufferSize)
+		var sum [sha256.Size]byte
+		return verifyHomebrewRuntimeRange(root, files, reader, hasher, buf, &sum)
+	}
+	chunk := (len(files) + workers - 1) / workers
+	failures := make([]error, workers)
+	var wg sync.WaitGroup
+	for worker := range workers {
+		start := worker * chunk
+		end := min(start+chunk, len(files))
+		if start >= end {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			reader := &streamingReader{}
+			hasher := sha256.New()
+			buf := make([]byte, streamBufferSize)
+			var sum [sha256.Size]byte
+			failures[worker] = verifyHomebrewRuntimeRange(root, files[start:end], reader, hasher, buf, &sum)
+		}()
+	}
+	wg.Wait()
+	for _, err := range failures {
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() {
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return fmt.Errorf("non-regular homebrew runtime file: %s", name)
-		}
-		if name == "manifest.json" {
-			return nil
-		}
-		digest, ok := expected[name]
-		if !ok {
-			return fmt.Errorf("unrecorded homebrew runtime file: %s", name)
-		}
-		handle, err := root.Open(name)
-		if err != nil {
-			return err
-		}
-		defer handle.Close()
-		sum := sha256.New()
-		if _, err := io.Copy(sum, handle); err != nil {
-			return err
-		}
-		if hex.EncodeToString(sum.Sum(nil)) != digest {
-			return fmt.Errorf("changed homebrew runtime file: %s", name)
-		}
-		seen[name] = true
-		return nil
-	})
+	}
+	return nil
+}
+
+func compareHomebrewRuntimeExpected(a, b homebrewRuntimeExpectedFile) int {
+	if cmp := strings.Compare(a.dir, b.dir); cmp != 0 {
+		return cmp
+	}
+	return strings.Compare(a.base, b.base)
+}
+
+func compareHomebrewRuntimeHash(a, b homebrewRuntimeHash) int {
+	if cmp := strings.Compare(a.dir, b.dir); cmp != 0 {
+		return cmp
+	}
+	return strings.Compare(a.base, b.base)
+}
+
+func scanHomebrewRuntimeDir(root *os.Root, dir string, expected []homebrewRuntimeExpectedFile, document *homebrewRuntimeManifest, found []bool, hashes *[]homebrewRuntimeHash) error {
+	openName := dir
+	if openName == "" {
+		openName = "."
+	}
+	handle, err := root.Open(openName)
 	if err != nil {
 		return err
 	}
-	for name := range expected {
-		if !seen[name] {
-			return fmt.Errorf("missing homebrew runtime file: %s", name)
+	entries, readErr := handle.ReadDir(-1)
+	closeErr := handle.Close()
+	if err := errors.Join(readErr, closeErr); err != nil {
+		return err
+	}
+	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() {
+			if err := scanHomebrewRuntimeDir(root, joinHomebrewRuntimePath(dir, name), expected, document, found, hashes); err != nil {
+				return err
+			}
+			continue
 		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("non-regular homebrew runtime file: %s", joinHomebrewRuntimePath(dir, name))
+		}
+		if dir == "" && name == "manifest.json" {
+			continue
+		}
+		fileIndex, ok := slices.BinarySearchFunc(expected, homebrewRuntimeExpectedFile{dir: dir, base: name}, compareHomebrewRuntimeExpected)
+		if !ok {
+			return fmt.Errorf("unrecorded homebrew runtime file: %s", joinHomebrewRuntimePath(dir, name))
+		}
+		file := expected[fileIndex]
+		found[file.index] = true
+		*hashes = append(*hashes, homebrewRuntimeHash{path: document.Files[file.index].Path, dir: dir, base: name, digest: file.digest, digestValid: file.digestValid})
+	}
+	return nil
+}
+
+func joinHomebrewRuntimePath(dir, name string) string {
+	if dir == "" {
+		return name
+	}
+	return dir + "/" + name
+}
+
+func verifyHomebrewRuntimeRange(root *os.Root, files []homebrewRuntimeHash, reader *streamingReader, hasher hash.Hash, buf []byte, sum *[sha256.Size]byte) error {
+	var child *os.Root
+	childDir := ""
+	closeChild := func() error {
+		if child == nil {
+			return nil
+		}
+		err := child.Close()
+		child = nil
+		childDir = ""
+		return err
+	}
+	for _, file := range files {
+		if file.dir != childDir {
+			if err := closeChild(); err != nil {
+				return err
+			}
+			if file.dir != "" {
+				var err error
+				child, err = root.OpenRoot(file.dir)
+				if err != nil {
+					return err
+				}
+				childDir = file.dir
+			}
+		}
+		fileRoot := child
+		if file.dir == "" {
+			fileRoot = root
+		}
+		if err := verifyHomebrewRuntimeFile(fileRoot, reader, hasher, buf, sum, file); err != nil {
+			_ = closeChild()
+			return err
+		}
+	}
+	return closeChild()
+}
+
+func verifyHomebrewRuntimeFile(root *os.Root, reader *streamingReader, hasher hash.Hash, buf []byte, sum *[sha256.Size]byte, file homebrewRuntimeHash) error {
+	handle, err := root.Open(file.base)
+	if err != nil {
+		return err
+	}
+	reader.Reader = handle
+	hashErr := hashFileStreaming(reader, hasher, buf, sum)
+	closeErr := handle.Close()
+	if err := errors.Join(hashErr, closeErr); err != nil {
+		return err
+	}
+	if !file.digestValid || *sum != file.digest {
+		return fmt.Errorf("changed homebrew runtime file: %s", file.path)
 	}
 	return nil
 }
@@ -113,13 +277,24 @@ func homebrewRuntimePaths(toolRoot string) (out, lock, adapter string, err error
 		return "", "", "", errors.New("missing tool root")
 	}
 	inputs := filepath.Join(toolRoot, "tools", "homebrew-runtime")
+	hasher := sha256.New()
+	buf := make([]byte, streamBufferSize)
+	reader := &streamingReader{}
 	digest := func(name string) (string, error) {
-		data, err := os.ReadFile(filepath.Join(inputs, filepath.FromSlash(name)))
+		handle, err := os.Open(filepath.Join(inputs, filepath.FromSlash(name)))
 		if err != nil {
 			return "", err
 		}
-		sum := sha256.Sum256(data)
-		return hex.EncodeToString(sum[:]), nil
+		reader.Reader = handle
+		var sum [sha256.Size]byte
+		hashErr := hashFileStreaming(reader, hasher, buf, &sum)
+		closeErr := handle.Close()
+		if err := errors.Join(hashErr, closeErr); err != nil {
+			return "", err
+		}
+		var hexBuf [sha256.Size * 2]byte
+		hex.Encode(hexBuf[:], sum[:])
+		return string(hexBuf[:]), nil
 	}
 	lock, err = digest("packaging/homebrew-runtime.lock.json")
 	if err != nil {
