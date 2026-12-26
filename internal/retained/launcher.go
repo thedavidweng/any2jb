@@ -2,7 +2,6 @@ package retained
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -53,7 +52,7 @@ func PrepareLauncherArchive(ctx context.Context, m *manifest.Manifest, c manifes
 	if c.Launcher == nil {
 		return savekit.Preview{}, errors.New("not a launcher save package")
 	}
-	if err := m.VerifyToolSource(root, c.ID); err != nil {
+	if err := verifyToolSourceStreaming(m, root, c.ID); err != nil {
 		return savekit.Preview{}, err
 	}
 	name := filepath.Join(root, filepath.FromSlash(c.Path))
@@ -64,18 +63,29 @@ func PrepareLauncherArchive(ctx context.Context, m *manifest.Manifest, c manifes
 	if !info.Mode().IsRegular() || info.Size() > 8<<20 {
 		return savekit.Preview{}, errors.New("unsupported launcher archive")
 	}
-	data, err := os.ReadFile(name)
+	archive, err := os.Open(name)
 	if err != nil {
 		return savekit.Preview{}, err
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(data)) != c.SHA256 {
+	defer archive.Close()
+	hasher := sha256.New()
+	buf := make([]byte, streamBufferSize)
+	reader := &streamingReader{}
+	reader.Reader = archive
+	var sum [sha256.Size]byte
+	err = hashFileStreaming(reader, hasher, buf, &sum)
+	if err != nil {
+		return savekit.Preview{}, err
+	}
+	want, ok := decodeSHA256Hex(c.SHA256)
+	if !ok || sum != want {
 		return savekit.Preview{}, errors.New("launcher package digest mismatch")
 	}
-	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	z, err := zip.NewReader(archive, info.Size())
 	if err != nil {
 		return savekit.Preview{}, err
 	}
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(z.File))
 	var total uint64
 	count := 0
 	for _, f := range z.File {
@@ -112,13 +122,21 @@ func PrepareLauncherArchive(ctx context.Context, m *manifest.Manifest, c manifes
 	if err := os.Mkdir(dest, 0o700); err != nil {
 		return savekit.Preview{}, err
 	}
+	madeDirs := make(map[string]struct{}, len(z.File))
+	madeDirs[dest] = struct{}{}
+	writer := &streamingWriter{}
+	limited := &io.LimitedReader{}
 	for _, f := range z.File {
 		if f.FileInfo().IsDir() || f.Name == ".nx_save_meta.bin" {
 			continue
 		}
 		name := filepath.Join(dest, filepath.FromSlash(f.Name))
-		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
-			return savekit.Preview{}, err
+		dir := filepath.Dir(name)
+		if _, ok := madeDirs[dir]; !ok {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return savekit.Preview{}, err
+			}
+			madeDirs[dir] = struct{}{}
 		}
 		in, err := f.Open()
 		if err != nil {
@@ -129,7 +147,11 @@ func PrepareLauncherArchive(ctx context.Context, m *manifest.Manifest, c manifes
 			in.Close()
 			return savekit.Preview{}, err
 		}
-		_, copyErr := io.Copy(out, io.LimitReader(in, 64<<20+1))
+		limited.R = in
+		limited.N = 64<<20 + 1
+		reader.Reader = limited
+		writer.Writer = out
+		copyErr := copyFileStreaming(writer, reader, buf)
 		err = errors.Join(copyErr, out.Close(), in.Close())
 		if err != nil {
 			return savekit.Preview{}, err
@@ -187,11 +209,11 @@ func checkSaveMetadata(z *zip.Reader, titleID string) error {
 
 // CheckExistingLauncher refuses partial or unrecognised core files before any write.
 func CheckExistingLauncher(c manifest.Component, live savekit.Export, preview savekit.Preview) error {
-	current := map[string]string{}
+	current := make(map[string]string, len(live.Files))
 	for _, f := range live.Files {
 		current[strings.TrimPrefix(f.Path, "/")] = f.SHA256
 	}
-	expected := map[string]string{}
+	expected := make(map[string]string, len(preview.Files))
 	for _, f := range preview.Files {
 		expected[strings.TrimPrefix(f.Path, "/")] = f.SHA256
 	}

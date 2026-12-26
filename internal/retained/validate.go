@@ -130,28 +130,55 @@ func ownedFolder(value string) error {
 
 var errOwnership = errors.New("the folder and its files must be owned by you, without symlinks")
 
+type treeScanEntry struct {
+	path string
+	mode fs.FileMode
+}
+
 func regularTree(root string, count *int) error {
+	return scanRegularTree(root, count, nil)
+}
+
+func scanRegularTree(root string, count *int, scanned *[]treeScanEntry) error {
+	trimPrefix := root + string(os.PathSeparator)
 	return filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		info, err := os.Lstat(name)
+		typeBits := entry.Type()
+		if typeBits&fs.ModeSymlink != 0 || !(entry.IsDir() || typeBits.IsRegular()) {
+			return fmt.Errorf("mod folders may contain only regular files and directories: %s", name)
+		}
+		info, err := entry.Info()
 		if err != nil {
 			return err
-		}
-		if info.Mode()&fs.ModeSymlink != 0 || !(info.IsDir() || info.Mode().IsRegular()) {
-			return fmt.Errorf("mod folders may contain only regular files and directories: %s", name)
 		}
 		if err := ownedByMe(info); err != nil {
 			return fmt.Errorf("%w: %s", err, name)
 		}
-		if info.Mode().IsRegular() {
+		if typeBits.IsRegular() {
 			if *count++; *count > maxModFiles {
 				return errors.New("the selected folder has too many mod files")
 			}
 		}
+		if scanned != nil && name != root {
+			*scanned = append(*scanned, treeScanEntry{path: strings.TrimPrefix(name, trimPrefix), mode: typeBits})
+		}
 		return nil
 	})
+}
+
+func groupTreeEntries(entries []treeScanEntry) map[string][]treeScanEntry {
+	grouped := map[string][]treeScanEntry{}
+	separator := string(os.PathSeparator)
+	for _, entry := range entries {
+		title, rest, ok := strings.Cut(entry.path, separator)
+		if !ok {
+			continue
+		}
+		grouped[title] = append(grouped[title], treeScanEntry{path: rest, mode: entry.mode})
+	}
+	return grouped
 }
 
 func visible(dir string) ([]os.DirEntry, error) {
@@ -173,6 +200,7 @@ func validateModsFolder(root string) error {
 		return err
 	}
 	count, found := 0, 0
+	var contentsScan []treeScanEntry
 	for _, name := range []string{"contents", "exefs_patches"} {
 		info, err := os.Lstat(filepath.Join(root, name))
 		if errors.Is(err, fs.ErrNotExist) {
@@ -181,7 +209,12 @@ func validateModsFolder(root string) error {
 		if err != nil || !info.IsDir() {
 			return fmt.Errorf("%s must be a real directory", name)
 		}
-		if err := regularTree(filepath.Join(root, name), &count); err != nil {
+		if name == "contents" {
+			err = scanRegularTree(filepath.Join(root, name), &count, &contentsScan)
+		} else {
+			err = regularTree(filepath.Join(root, name), &count)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -190,6 +223,7 @@ func validateModsFolder(root string) error {
 		return err
 	}
 	seen := map[string]bool{}
+	scannedTitles := groupTreeEntries(contentsScan)
 	for _, title := range titles {
 		id := strings.ToLower(title.Name())
 		if !title.IsDir() || !titleIDPattern.MatchString(id) {
@@ -199,7 +233,7 @@ func validateModsFolder(root string) error {
 			return fmt.Errorf("duplicate Title ID: %s", id)
 		}
 		seen[id] = true
-		if err := validateTitle(filepath.Join(root, "contents", title.Name())); err != nil {
+		if err := validateTitle(filepath.Join(root, "contents", title.Name()), scannedTitles[title.Name()]); err != nil {
 			return err
 		}
 		found++
@@ -229,7 +263,7 @@ func validateModsFolder(root string) error {
 	return nil
 }
 
-func validateTitle(dir string) error {
+func validateTitle(dir string, scanned []treeScanEntry) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -240,20 +274,19 @@ func validateTitle(dir string) error {
 			return fmt.Errorf("unsupported component %s in %s; runtime cheats and plugins need their own loader, so this mod is refused rather than partly installed", name, filepath.Base(dir))
 		}
 	}
+	separator := string(os.PathSeparator)
 	for _, section := range []string{"romfs", "exefs"} {
 		names := map[string]bool{}
-		err := filepath.WalkDir(filepath.Join(dir, section), func(name string, entry fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) {
-				return fs.SkipAll
+		prefix := section + separator
+		for _, entry := range scanned {
+			if entry.path == section || !strings.HasPrefix(entry.path, prefix) {
+				continue
 			}
-			if err != nil {
-				return err
+			relative := strings.TrimPrefix(entry.path, prefix)
+			if ignoredModFiles[filepath.Base(entry.path)] {
+				continue
 			}
-			relative, _ := filepath.Rel(filepath.Join(dir, section), name)
-			if relative == "." || ignoredModFiles[entry.Name()] {
-				return nil
-			}
-			if section == "exefs" && entry.IsDir() {
+			if section == "exefs" && entry.mode.IsDir() {
 				return errors.New("ExeFS files must be at the root of exefs/")
 			}
 			if lower := strings.ToLower(relative); names[lower] {
@@ -261,10 +294,6 @@ func validateTitle(dir string) error {
 			} else {
 				names[lower] = true
 			}
-			return nil
-		})
-		if err != nil {
-			return err
 		}
 	}
 	return nil
