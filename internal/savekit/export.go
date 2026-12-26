@@ -136,7 +136,7 @@ func verifyAndLoadExportWithCheck(dir string, check func(exportManifest) error) 
 		return exportManifest{}, fmt.Errorf("the save export contains an invalid file: %s", name)
 	}
 	sizes := make([]int64, len(names))
-	digests, err := hashRootFiles(root, names, declaredTotal, sizes)
+	digests, err := hashRootFiles(root, names, declaredTotal, sizes, m.Entries)
 	if err != nil {
 		return exportManifest{}, err
 	}
@@ -157,7 +157,7 @@ func verifyAndLoadExportWithCheck(dir string, check func(exportManifest) error) 
 	return m, nil
 }
 
-func hashRootFiles(root *os.Root, names []string, total int64, sizes []int64) ([]string, error) {
+func hashRootFiles(root *os.Root, names []string, total int64, sizes []int64, limitEntries []exportManifestEntry) ([]string, error) {
 	digests := make([]string, len(names))
 	workers := 1
 	if len(names) >= 8 && total >= 256<<10 {
@@ -172,9 +172,10 @@ func hashRootFiles(root *os.Root, names []string, total int64, sizes []int64) ([
 		h := &worker.hash
 		buf := worker.buf
 		for i, name := range names {
+			setExportHashLimit(h, limitEntries, i)
 			digest, err := hashRootFile(root, name, h, buf)
 			if err != nil {
-				return nil, err
+				return nil, exportHashError(err, name)
 			}
 			digests[i] = digest
 			if sizes != nil {
@@ -199,9 +200,10 @@ func hashRootFiles(root *os.Root, names []string, total int64, sizes []int64) ([
 				if i >= len(names) {
 					return
 				}
+				setExportHashLimit(h, limitEntries, i)
 				digest, err := hashRootFile(root, names[i], h, buf)
 				if err != nil {
-					errs[i] = err
+					errs[i] = exportHashError(err, names[i])
 				} else {
 					digests[i] = digest
 					if sizes != nil {
@@ -228,7 +230,7 @@ type exportHashWorker struct {
 var exportHashWorkerPool = sync.Pool{
 	New: func() any {
 		return &exportHashWorker{
-			hash: exportHash{Hash: sha256.New()},
+			hash: exportHash{Hash: sha256.New(), limit: -1},
 			buf:  make([]byte, 32<<10),
 		}
 	},
@@ -240,18 +242,23 @@ func acquireHashWorker() *exportHashWorker {
 
 func releaseHashWorker(worker *exportHashWorker) {
 	worker.hash.Reset()
+	worker.hash.limit = -1
 	exportHashWorkerPool.Put(worker)
 }
 
 type exportHash struct {
 	hash.Hash
 	bytes   int64
+	limit   int64
 	sum     [sha256.Size]byte
 	encoded [sha256.Size * 2]byte
 	source  hashSource
 }
 
 func (h *exportHash) Write(p []byte) (int, error) {
+	if h.limit >= 0 && h.bytes+int64(len(p)) > h.limit {
+		return 0, errExportSizeExceeded
+	}
 	n, err := h.Hash.Write(p)
 	h.bytes += int64(n)
 	return n, err
@@ -260,6 +267,22 @@ func (h *exportHash) Write(p []byte) (int, error) {
 func (h *exportHash) Reset() {
 	h.Hash.Reset()
 	h.bytes = 0
+}
+
+var errExportSizeExceeded = errors.New("the save export file exceeds its manifest size")
+
+func setExportHashLimit(h *exportHash, entries []exportManifestEntry, index int) {
+	h.limit = -1
+	if entries != nil {
+		h.limit = max(entries[index].Size, 0)
+	}
+}
+
+func exportHashError(err error, name string) error {
+	if errors.Is(err, errExportSizeExceeded) {
+		return fmt.Errorf("the save export contains an invalid file: %s", name)
+	}
+	return err
 }
 
 type hashSource struct {
@@ -285,6 +308,9 @@ func hashRootFile(root *os.Root, name string, h hash.Hash, buf []byte) (string, 
 	}
 	_, copyErr := io.CopyBuffer(h, reader, buf)
 	closeErr := file.Close()
+	if errors.Is(copyErr, errExportSizeExceeded) && closeErr == nil {
+		return "", errExportSizeExceeded
+	}
 	if copyErr != nil || closeErr != nil {
 		return "", errors.Join(copyErr, closeErr)
 	}

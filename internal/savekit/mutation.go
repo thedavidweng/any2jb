@@ -187,7 +187,7 @@ func PreviewWrite(folder string) (Preview, error) {
 	if len(files) == 0 {
 		return Preview{}, errors.New("the selected folder contains no save files")
 	}
-	digests, err := hashRootFiles(root, names, total, nil)
+	digests, err := hashRootFiles(root, names, total, nil, nil)
 	if err != nil {
 		return Preview{}, err
 	}
