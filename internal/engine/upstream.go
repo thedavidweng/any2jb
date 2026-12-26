@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -69,13 +70,15 @@ func FetchReferenceArchive(ctx context.Context, cache string, m *manifest.Manife
 		return "", err
 	}
 	defer os.Remove(tmp.Name())
-	_, copyErr := io.Copy(tmp, resp.Body)
+	hash := sha256.New()
+	copyBuffer := make([]byte, 64<<10)
+	_, copyErr := io.CopyBuffer(io.MultiWriter(tmp, hash), resp.Body, copyBuffer)
 	closeErr := tmp.Close()
 	if err := errors.Join(copyErr, closeErr); err != nil {
 		return "", err
 	}
-	if err := verifyArchive(tmp.Name(), ref.ArchiveSHA256); err != nil {
-		return "", err
+	if hex.EncodeToString(hash.Sum(nil)) != ref.ArchiveSHA256 {
+		return "", errors.New("upstream archive SHA-256 mismatch")
 	}
 	if err := os.Rename(tmp.Name(), archivePath); err != nil {
 		return "", err
@@ -86,6 +89,322 @@ func FetchReferenceArchive(ctx context.Context, cache string, m *manifest.Manife
 // ExtractReferenceFiles unpacks regular files selected by allow (or all regular
 // files when allow is nil) from a verified mac2jb archive into dest.
 func ExtractReferenceFiles(archivePath, revision, dest string, allow func(string) bool) error {
+	return extractTarGz(archivePath, revision, dest, allow, true)
+}
+
+type tarCopyWriter struct{ file *os.File }
+
+func (w tarCopyWriter) Write(p []byte) (int, error) { return w.file.Write(p) }
+
+type tarDiscardWriter struct{}
+
+func (tarDiscardWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+type tarEntryReader struct {
+	reader    io.Reader
+	remaining int64
+}
+
+func (r *tarEntryReader) Read(p []byte) (int, error) {
+	if r.remaining == 0 {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > r.remaining {
+		p = p[:int(r.remaining)]
+	}
+	n, err := r.reader.Read(p)
+	r.remaining -= int64(n)
+	return n, err
+}
+
+func copyTarEntry(dst io.Writer, r *tarEntryReader, buf []byte) error {
+	_, err := io.CopyBuffer(dst, r, buf)
+	if err != nil {
+		return err
+	}
+	if r.remaining != 0 {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func discardTarPadding(r io.Reader, size int64, buf []byte) error {
+	padding := (512 - size%512) % 512
+	for padding > 0 {
+		n := int64(len(buf))
+		if padding < n {
+			n = padding
+		}
+		read, err := r.Read(buf[:int(n)])
+		padding -= int64(read)
+		if err != nil && err != io.EOF {
+			return err
+		}
+		if padding == 0 {
+			return nil
+		}
+		if err == io.EOF || read == 0 {
+			return io.ErrUnexpectedEOF
+		}
+	}
+	return nil
+}
+
+func readTarMetadata(r io.Reader, size int64, buf []byte) ([]byte, error) {
+	if size < 0 || int64(int(size)) != size {
+		return nil, tar.ErrHeader
+	}
+	if size > 1<<20 {
+		return nil, tar.ErrFieldTooLong
+	}
+	data := make([]byte, int(size))
+	if _, err := io.ReadFull(r, data); err != nil {
+		return nil, err
+	}
+	if err := discardTarPadding(r, size, buf); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func tarZeroBlock(block []byte) bool {
+	for _, c := range block {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func nextTarBlock(r io.Reader, block *[512]byte) error {
+	if _, err := io.ReadFull(r, block[:]); err != nil {
+		return err
+	}
+	if !tarZeroBlock(block[:]) {
+		return nil
+	}
+	if _, err := io.ReadFull(r, block[:]); err != nil {
+		if err == io.EOF {
+			return io.EOF
+		}
+		return err
+	}
+	if tarZeroBlock(block[:]) {
+		return io.EOF
+	}
+	return tar.ErrHeader
+}
+
+func parseTarNumeric(b []byte) (int64, bool) {
+	if len(b) > 0 && b[0]&0x80 != 0 {
+		var inv byte
+		if b[0]&0x40 != 0 {
+			inv = 0xff
+		}
+		var x uint64
+		for i, c := range b {
+			c ^= inv
+			if i == 0 {
+				c &= 0x7f
+			}
+			if x>>56 != 0 {
+				return 0, false
+			}
+			x = x<<8 | uint64(c)
+		}
+		if x>>63 != 0 {
+			return 0, false
+		}
+		if inv == 0xff {
+			return ^int64(x), true
+		}
+		return int64(x), true
+	}
+	start, end := 0, len(b)
+	for start < end && (b[start] == ' ' || b[start] == 0) {
+		start++
+	}
+	for end > start && (b[end-1] == ' ' || b[end-1] == 0) {
+		end--
+	}
+	if start == end {
+		return 0, true
+	}
+	if b[start] == '+' {
+		start++
+		if start == end {
+			return 0, false
+		}
+	}
+	var x uint64
+	for _, c := range b[start:end] {
+		if c < '0' || c > '7' {
+			return 0, false
+		}
+		digit := uint64(c - '0')
+		if x > (^uint64(0)-digit)/8 {
+			return 0, false
+		}
+		x = x*8 + digit
+	}
+	return int64(x), true
+}
+
+func validTarChecksum(block []byte) bool {
+	want, ok := parseTarNumeric(block[148:156])
+	if !ok {
+		return false
+	}
+	var unsigned, signed int64
+	for i, c := range block {
+		if 148 <= i && i < 156 {
+			c = ' '
+		}
+		unsigned += int64(c)
+		signed += int64(int8(c))
+	}
+	return want == unsigned || want == signed
+}
+
+func tarCString(b []byte) []byte {
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		return b[:i]
+	}
+	return b
+}
+
+func tarMagic(block []byte, magic string) bool {
+	for i := 0; i < len(magic); i++ {
+		if block[257+i] != magic[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func tarHeaderName(block []byte) string {
+	name := tarCString(block[0:100])
+	if !tarMagic(block, "ustar\x00") {
+		return string(name)
+	}
+	prefix := tarCString(block[345:500])
+	if len(prefix) == 0 {
+		return string(name)
+	}
+	var joined strings.Builder
+	joined.Grow(len(prefix) + 1 + len(name))
+	joined.Write(prefix)
+	joined.WriteByte('/')
+	joined.Write(name)
+	return joined.String()
+}
+
+func parseTarHeader(block []byte) (string, int64, byte, error) {
+	if !validTarChecksum(block) {
+		return "", 0, 0, tar.ErrHeader
+	}
+	for _, field := range [...][]byte{block[100:108], block[108:116], block[116:124], block[136:148]} {
+		if _, ok := parseTarNumeric(field); !ok {
+			return "", 0, 0, tar.ErrHeader
+		}
+	}
+	if tarMagic(block, "ustar\x00") || tarMagic(block, "ustar  \x00") {
+		for _, field := range [...][]byte{block[329:337], block[337:345]} {
+			if _, ok := parseTarNumeric(field); !ok {
+				return "", 0, 0, tar.ErrHeader
+			}
+		}
+	}
+	size, ok := parseTarNumeric(block[124:136])
+	if !ok {
+		return "", 0, 0, tar.ErrHeader
+	}
+	return tarHeaderName(block), size, block[156], nil
+}
+
+func tarHeaderOnly(typeflag byte) bool {
+	switch typeflag {
+	case tar.TypeLink, tar.TypeSymlink, tar.TypeChar, tar.TypeBlock, tar.TypeDir, tar.TypeFifo:
+		return true
+	default:
+		return false
+	}
+}
+
+type tarPAXOverride struct {
+	path    string
+	size    int64
+	hasPath bool
+	hasSize bool
+	sparse  bool
+}
+
+func parseTarPAX(data []byte) (tarPAXOverride, error) {
+	var out tarPAXOverride
+	for pos := 0; pos < len(data); {
+		start := pos
+		length := 0
+		for pos < len(data) && data[pos] >= '0' && data[pos] <= '9' {
+			digit := int(data[pos] - '0')
+			if length > (len(data)-digit)/10 {
+				return out, tar.ErrHeader
+			}
+			length = length*10 + digit
+			pos++
+		}
+		if pos == start || pos >= len(data) || data[pos] != ' ' {
+			return out, tar.ErrHeader
+		}
+		pos++
+		end := start + length
+		if end <= pos || end > len(data) || data[end-1] != '\n' {
+			return out, tar.ErrHeader
+		}
+		record := data[pos : end-1]
+		equals := bytes.IndexByte(record, '=')
+		if equals <= 0 {
+			return out, tar.ErrHeader
+		}
+		key := string(record[:equals])
+		value := record[equals+1:]
+		if bytes.IndexByte(record[:equals], 0) >= 0 ||
+			((key == "path" || key == "linkpath" || key == "uname" || key == "gname") && bytes.IndexByte(value, 0) >= 0) {
+			return out, tar.ErrHeader
+		}
+		switch key {
+		case "path":
+			out.path = string(value)
+			out.hasPath = true
+		case "size":
+			if len(value) == 0 {
+				return out, tar.ErrHeader
+			}
+			size, err := strconv.ParseInt(string(value), 10, 64)
+			if err != nil {
+				return out, tar.ErrHeader
+			}
+			out.size = size
+			out.hasSize = true
+		default:
+			if len(value) != 0 && strings.HasPrefix(key, "GNU.sparse.") {
+				out.sparse = true
+			}
+		}
+		pos = end
+	}
+	return out, nil
+}
+
+func tarMetadataString(data []byte) string {
+	if i := bytes.IndexByte(data, 0); i >= 0 {
+		data = data[:i]
+	}
+	return string(data)
+}
+
+const tarTypeRegA = '\x00'
+
+func extractTarGz(archivePath, revision, dest string, allow func(string) bool, rejectLinks bool) error {
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return err
@@ -96,53 +415,134 @@ func ExtractReferenceFiles(archivePath, revision, dest string, allow func(string
 		return err
 	}
 	defer gz.Close()
-	reader := tar.NewReader(gz)
 	prefix := "mac2jb-" + revision + "/"
+	dest = filepath.Clean(dest)
+	destPrefix := dest + string(os.PathSeparator)
+	if strings.HasSuffix(dest, string(os.PathSeparator)) {
+		destPrefix = dest
+	}
+	createdDirs := make(map[string]struct{})
 	seen := make(map[string]bool)
+	copyBuffer := make([]byte, 64<<10)
+	entryReader := &tarEntryReader{reader: gz}
+	var block [512]byte
+	var pax tarPAXOverride
+	var gnuLongName string
 	for {
-		header, err := reader.Next()
+		err := nextTarBlock(gz, &block)
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return err
 		}
-		switch header.Typeflag {
-		case tar.TypeXGlobalHeader, tar.TypeXHeader, tar.TypeDir:
+		name, size, typeflag, err := parseTarHeader(block[:])
+		if err != nil {
+			return err
+		}
+		switch typeflag {
+		case tar.TypeXHeader, tar.TypeXGlobalHeader:
+			data, err := readTarMetadata(gz, size, copyBuffer)
+			if err != nil {
+				return err
+			}
+			next, err := parseTarPAX(data)
+			if err != nil {
+				return err
+			}
+			if typeflag == tar.TypeXHeader {
+				pax = next
+			}
+			continue
+		case tar.TypeGNULongName, tar.TypeGNULongLink:
+			data, err := readTarMetadata(gz, size, copyBuffer)
+			if err != nil {
+				return err
+			}
+			if typeflag == tar.TypeGNULongName {
+				gnuLongName = tarMetadataString(data)
+			}
+			continue
+		}
+		if pax.hasPath {
+			name = pax.path
+		}
+		if gnuLongName != "" {
+			name = gnuLongName
+		}
+		if pax.hasSize {
+			size = pax.size
+		}
+		sparse := pax.sparse || typeflag == tar.TypeGNUSparse
+		pax = tarPAXOverride{}
+		gnuLongName = ""
+		if sparse {
+			return errors.New("unsupported sparse archive entry")
+		}
+		if typeflag == tarTypeRegA && strings.HasSuffix(name, "/") {
+			typeflag = tar.TypeDir
+		}
+		if !tarHeaderOnly(typeflag) && size < 0 {
+			return tar.ErrHeader
+		}
+		switch typeflag {
+		case tar.TypeDir:
 			continue
 		case tar.TypeSymlink, tar.TypeLink:
-			// Upstream developer sandboxes may contain symlinks outside our staged trees;
-			// skip unrequested links, and reject any link inside a requested path.
-			rel, ok := strings.CutPrefix(header.Name, prefix)
-			if ok && (allow == nil || allow(rel)) {
+			rel, ok := strings.CutPrefix(name, prefix)
+			if rejectLinks && ok && (allow == nil || allow(rel)) {
 				return fmt.Errorf("archive contains link at requested path %q", rel)
 			}
 			continue
-		case tar.TypeReg:
+		case tar.TypeReg, tarTypeRegA:
 		default:
+			entryReader.remaining = size
+			if err := copyTarEntry(tarDiscardWriter{}, entryReader, copyBuffer); err != nil {
+				return err
+			}
+			if err := discardTarPadding(gz, size, copyBuffer); err != nil {
+				return err
+			}
 			continue
 		}
-		rel, ok := strings.CutPrefix(header.Name, prefix)
+		rel, ok := strings.CutPrefix(name, prefix)
 		if !ok || !fs.ValidPath(rel) || strings.Contains(rel, `\`) {
-			return fmt.Errorf("invalid archive entry %q", header.Name)
+			return fmt.Errorf("invalid archive entry %q", name)
 		}
+		entryReader.remaining = size
 		if allow != nil && !allow(rel) {
+			if err := copyTarEntry(tarDiscardWriter{}, entryReader, copyBuffer); err != nil {
+				return err
+			}
+			if err := discardTarPadding(gz, size, copyBuffer); err != nil {
+				return err
+			}
 			continue
 		}
 		if seen[rel] {
 			return fmt.Errorf("duplicate archive entry %q", rel)
 		}
 		seen[rel] = true
-		target := filepath.Join(dest, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			return err
+		target := destPrefix + filepath.FromSlash(rel)
+		if runtime.GOOS == "windows" {
+			target = filepath.Join(dest, filepath.FromSlash(rel))
+		}
+		dir := filepath.Dir(target)
+		if _, ok := createdDirs[dir]; !ok {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return err
+			}
+			createdDirs[dir] = struct{}{}
 		}
 		out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
 		}
-		_, copyErr := io.Copy(out, reader)
+		copyErr := copyTarEntry(tarCopyWriter{out}, entryReader, copyBuffer)
 		if err := errors.Join(copyErr, out.Close()); err != nil {
+			return err
+		}
+		if err := discardTarPadding(gz, size, copyBuffer); err != nil {
 			return err
 		}
 	}
@@ -171,47 +571,8 @@ func ensureExtractedReference(ctx context.Context, cache string, m *manifest.Man
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	// Extract all regular files (skipping any upstream symlinks outside staged subtrees);
-	// manifest verification gates every file before copying into resources/.
-	f, err := os.Open(archivePath)
-	if err != nil {
+	if err := extractTarGz(archivePath, ref.Revision, tmp, nil, false); err != nil {
 		return "", err
-	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return "", err
-	}
-	defer gz.Close()
-	reader := tar.NewReader(gz)
-	prefix := "mac2jb-" + ref.Revision + "/"
-	for {
-		header, err := reader.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return "", err
-		}
-		if header.Typeflag != tar.TypeReg {
-			continue
-		}
-		rel, ok := strings.CutPrefix(header.Name, prefix)
-		if !ok || !fs.ValidPath(rel) || strings.Contains(rel, `\`) {
-			return "", fmt.Errorf("invalid archive entry %q", header.Name)
-		}
-		target := filepath.Join(tmp, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			return "", err
-		}
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err != nil {
-			return "", err
-		}
-		_, copyErr := io.Copy(out, reader)
-		if err := errors.Join(copyErr, out.Close()); err != nil {
-			return "", err
-		}
 	}
 	if err := os.WriteFile(filepath.Join(tmp, filepath.Base(marker)), []byte(ref.Revision+"\n"), 0o600); err != nil {
 		return "", err
