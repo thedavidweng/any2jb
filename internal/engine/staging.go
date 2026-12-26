@@ -3,11 +3,15 @@ package engine
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -83,6 +87,14 @@ func Stage(o Options) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	document, err := json.Marshal(o.Manifest)
+	if err != nil {
+		return "", err
+	}
+	stagedRecord, err := json.Marshal(record)
+	if err != nil {
+		return "", err
+	}
 	r := o.Manifest.Runtime
 	platform, targetRuntime, err := resolveRuntimeTarget(r)
 	if err != nil {
@@ -92,26 +104,23 @@ func Stage(o Options) (string, error) {
 	if r.ToolHost != "" {
 		ids = append(ids, r.ToolHost)
 	}
+	componentIndex := make(map[string]manifest.Component, len(o.Manifest.Components))
+	for _, c := range o.Manifest.Components {
+		componentIndex[c.ID] = c
+	}
 	var components []manifest.Component
 	for _, id := range ids {
-		found := false
-		for _, c := range o.Manifest.Components {
-			if c.ID != id {
-				continue
-			}
-			if !c.Distribution.Available() {
-				return "", fmt.Errorf("runtime %s unavailable: %s", id, c.Distribution.Reason)
-			}
-			if !fs.ValidPath(c.Path) || !strings.HasPrefix(c.Path, "runtime/") {
-				return "", fmt.Errorf("invalid runtime path for %s", id)
-			}
-			components = append(components, c)
-			found = true
-			break
-		}
+		c, found := componentIndex[id]
 		if !found {
 			return "", fmt.Errorf("missing runtime component %s", id)
 		}
+		if !c.Distribution.Available() {
+			return "", fmt.Errorf("runtime %s unavailable: %s", id, c.Distribution.Reason)
+		}
+		if !fs.ValidPath(c.Path) || !strings.HasPrefix(c.Path, "runtime/") {
+			return "", fmt.Errorf("invalid runtime path for %s", id)
+		}
+		components = append(components, c)
 	}
 	// USB sidecars are optional for guided manual launch. An actually bundled
 	// sidecar is still integrity-checked; VerifyUSB gates transport availability.
@@ -146,7 +155,7 @@ func Stage(o Options) (string, error) {
 		}
 	}
 	if _, err := os.Lstat(dest); err == nil {
-		err := verify(dest, platform, o.Manifest, components, false)
+		err := verify(dest, platform, o.Manifest, components, false, true, nil)
 		if err == nil && profile != nil {
 			err = o.Manifest.VerifyProfile(dest, profile.ID)
 		}
@@ -157,7 +166,7 @@ func Stage(o Options) (string, error) {
 			err = o.Manifest.VerifyProfile(dest, p.ID)
 		}
 		if err == nil {
-			err = verifySealed(dest, o.Manifest, record)
+			err = verifySealed(dest, document, stagedRecord)
 		}
 		if err != nil {
 			return "", errors.Join(err, discard(dest))
@@ -166,7 +175,7 @@ func Stage(o Options) (string, error) {
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
-	if err := verify(o.Assets, platform, o.Manifest, components, true); err != nil {
+	if err := verify(o.Assets, platform, o.Manifest, components, true, false, nil); err != nil {
 		return "", err
 	}
 	for _, p := range bundledProfiles {
@@ -179,11 +188,17 @@ func Stage(o Options) (string, error) {
 		return "", err
 	}
 	defer func() { _ = discard(tmp) }()
+	copied := make(map[string]struct{}, len(components))
 	for _, c := range components {
 		rel := assetRelPath(o.Assets, c, true)
 		data, err := o.Manifest.ReadAt(o.Assets, c.ID, rel)
 		if err != nil {
 			return "", err
+		}
+		if isRuntimeBinary(r, c) {
+			if err := manifest.VerifyBinaryArchitecture(platform, data); err != nil {
+				return "", fmt.Errorf("%s: %w", c.ID, err)
+			}
 		}
 		target := filepath.Join(tmp, filepath.FromSlash(c.Path))
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
@@ -196,6 +211,7 @@ func Stage(o Options) (string, error) {
 		if err := os.WriteFile(target, data, mode); err != nil {
 			return "", err
 		}
+		copied[c.ID] = struct{}{}
 	}
 	if profile != nil {
 		if err := copyDeveloperProfile(o.DeveloperSourceRoot, tmp, *profile); err != nil {
@@ -213,21 +229,13 @@ func Stage(o Options) (string, error) {
 			return "", err
 		}
 	}
-	document, err := json.Marshal(o.Manifest)
-	if err != nil {
-		return "", err
-	}
 	if err := os.WriteFile(filepath.Join(tmp, "profiles.json"), document, 0o400); err != nil {
-		return "", err
-	}
-	stagedRecord, err := json.Marshal(record)
-	if err != nil {
 		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(tmp, "stage.json"), stagedRecord, 0o400); err != nil {
 		return "", err
 	}
-	if err := verify(tmp, platform, o.Manifest, components, false); err != nil {
+	if err := verify(tmp, platform, o.Manifest, components, false, true, copied); err != nil {
 		return "", err
 	}
 	if err := filepath.WalkDir(tmp, func(p string, d fs.DirEntry, err error) error {
@@ -241,7 +249,7 @@ func Stage(o Options) (string, error) {
 	}); err != nil {
 		return "", err
 	}
-	if err := verifySealed(tmp, o.Manifest, record); err != nil {
+	if err := verifySealed(tmp, document, stagedRecord); err != nil {
 		return "", err
 	}
 	if err := os.Rename(tmp, dest); err != nil {
@@ -250,21 +258,13 @@ func Stage(o Options) (string, error) {
 	return dest, nil
 }
 
-func verifySealed(root string, m *manifest.Manifest, record StagedRecord) error {
-	wantRecord, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
+func verifySealed(root string, want, wantRecord []byte) error {
 	gotRecord, err := os.ReadFile(filepath.Join(root, "stage.json"))
 	if err != nil {
 		return err
 	}
 	if !bytes.Equal(gotRecord, wantRecord) {
 		return errors.New("staged engine provenance mismatch")
-	}
-	want, err := json.Marshal(m)
-	if err != nil {
-		return err
 	}
 	info, err := os.Lstat(filepath.Join(root, "profiles.json"))
 	if err != nil {
@@ -301,7 +301,55 @@ func verifySealed(root string, m *manifest.Manifest, record StagedRecord) error 
 	})
 }
 
-func verify(root, platform string, m *manifest.Manifest, components []manifest.Component, allowOverlay bool) error {
+func openStagedArtifact(root *os.Root, name string, verifiedDirs map[string]bool) (*os.File, error) {
+	if !fs.ValidPath(name) || strings.Contains(name, `\`) {
+		return nil, errors.New("invalid relative artifact path")
+	}
+	parts := strings.Split(name, "/")
+	for i := range parts {
+		prefix := path.Join(parts[:i+1]...)
+		last := i == len(parts)-1
+		if !last && verifiedDirs[prefix] {
+			continue
+		}
+		info, err := root.Lstat(prefix)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, errors.New("symlink artifact path")
+		}
+		if last {
+			if !info.Mode().IsRegular() {
+				return nil, errors.New("artifact is not a regular file")
+			}
+		} else {
+			if !info.IsDir() {
+				return nil, errors.New("artifact path component is not a directory")
+			}
+			verifiedDirs[prefix] = true
+		}
+	}
+	return root.Open(name)
+}
+
+func verifyCopiedComponent(root *os.Root, component, name, digest string, buf []byte, verifiedDirs map[string]bool) error {
+	f, err := openStagedArtifact(root, name, verifiedDirs)
+	if err == nil {
+		defer f.Close()
+		hash := sha256.New()
+		_, err = io.CopyBuffer(hash, f, buf)
+		if err == nil && hex.EncodeToString(hash.Sum(nil)) != digest {
+			err = errors.New("SHA-256 mismatch or missing digest")
+		}
+	}
+	if err != nil {
+		return &manifest.IntegrityError{Component: component, Path: name, Err: err}
+	}
+	return nil
+}
+
+func verify(root, platform string, m *manifest.Manifest, components []manifest.Component, allowOverlay, verifyContents bool, copied map[string]struct{}) error {
 	info, err := os.Lstat(root)
 	if err != nil {
 		return err
@@ -309,10 +357,32 @@ func verify(root, platform string, m *manifest.Manifest, components []manifest.C
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return errors.New("runtime root is not a real directory")
 	}
-	allowed := make([]string, 0, len(components))
+	var stagedRoot *os.Root
+	var stagedDirs map[string]bool
+	var stagedBuf []byte
+	if verifyContents && copied != nil {
+		var err error
+		stagedRoot, err = os.OpenRoot(root)
+		if err != nil {
+			return err
+		}
+		defer stagedRoot.Close()
+		stagedDirs = make(map[string]bool)
+		stagedBuf = make([]byte, 64<<10)
+	}
+	allowed := make(map[string]struct{}, len(components))
 	for _, c := range components {
 		rel := assetRelPath(root, c, allowOverlay)
-		allowed = append(allowed, rel)
+		allowed[rel] = struct{}{}
+		if !verifyContents {
+			continue
+		}
+		if _, ok := copied[c.ID]; ok {
+			if err := verifyCopiedComponent(stagedRoot, c.ID, rel, c.SHA256, stagedBuf, stagedDirs); err != nil {
+				return err
+			}
+			continue
+		}
 		data, err := m.ReadAt(root, c.ID, rel)
 		if err != nil {
 			return err
@@ -348,10 +418,8 @@ func verify(root, platform string, m *manifest.Manifest, components []manifest.C
 				return err
 			}
 			slash := filepath.ToSlash(rel)
-			for _, want := range allowed {
-				if slash == want {
-					return nil
-				}
+			if _, ok := allowed[slash]; ok {
+				return nil
 			}
 			return fmt.Errorf("unrecorded runtime file %s", rel)
 		}); err != nil {
