@@ -5,11 +5,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
+	"hash"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -39,17 +40,14 @@ type Export struct {
 
 // ReadExport verifies an export folder and returns its identity and files.
 func ReadExport(dir string) (Export, error) {
-	if err := VerifyExport(dir); err != nil {
-		return Export{}, err
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	m, err := verifyAndLoadExport(dir)
 	if err != nil {
 		return Export{}, err
 	}
-	m, err := parseExportManifest(data)
-	if err != nil {
-		return Export{}, err
-	}
+	return exportFromManifest(dir, m)
+}
+
+func exportFromManifest(dir string, m exportManifest) (Export, error) {
 	export := Export{
 		Dir: dir, TitleID: m.ProgramID, UID: m.UID,
 		Archive: Archive{
@@ -66,15 +64,11 @@ func ReadExport(dir string) (Export, error) {
 	if !titlePattern.MatchString(export.TitleID) || !uidPattern.MatchString(export.UID) {
 		return Export{}, errors.New("the save export has an invalid identity")
 	}
-	for _, entry := range m.Entries {
-		name, err := safeExportPath(entry.Path)
-		if err != nil {
-			return Export{}, err
+	if len(m.Entries) > 0 {
+		export.Files = make([]ExportFile, len(m.Entries))
+		for i, entry := range m.Entries {
+			export.Files[i] = ExportFile(entry)
 		}
-		export.Files = append(export.Files, ExportFile{
-			Path: "/" + name,
-			Size: entry.Size, SHA256: entry.SHA256,
-		})
 	}
 	return export, nil
 }
@@ -114,10 +108,25 @@ type Preview struct {
 
 func previewDigest(files []ExportFile) string {
 	hash := sha256.New()
+	var number [20]byte
+	var text [sha256.Size * 2]byte
 	for _, file := range files {
-		fmt.Fprintf(hash, "%s\t%d\t%s\n", file.Path, file.Size, file.SHA256)
+		writePreviewString(hash, file.Path, text[:])
+		_, _ = hash.Write([]byte{'\t'})
+		_, _ = hash.Write(strconv.AppendInt(number[:0], file.Size, 10))
+		_, _ = hash.Write([]byte{'\t'})
+		writePreviewString(hash, file.SHA256, text[:])
+		_, _ = hash.Write([]byte{'\n'})
 	}
 	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func writePreviewString(h hash.Hash, value string, buf []byte) {
+	for len(value) > 0 {
+		n := copy(buf, value)
+		_, _ = h.Write(buf[:n])
+		value = value[n:]
+	}
 }
 
 // PreviewWrite scans a local save folder the way the pinned upstream staging
@@ -131,15 +140,10 @@ func PreviewWrite(folder string) (Preview, error) {
 		return Preview{}, err
 	}
 	defer root.Close()
-	var files []ExportFile
+	files := make([]ExportFile, 0, 64)
+	names := make([]string, 0, 64)
 	var total int64
-	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if name == "." {
-			return nil
-		}
+	err = walkExportTree(folder, func(name string, entry fs.DirEntry) error {
 		base := entry.Name()
 		if base == ".DS_Store" || base == ".nx_save_meta.bin" || strings.HasPrefix(base, "._") ||
 			(name == "manifest.json") {
@@ -148,7 +152,7 @@ func PreviewWrite(folder string) (Preview, error) {
 			}
 			return nil
 		}
-		for _, part := range strings.Split(name, "/") {
+		for part := range strings.SplitSeq(name, "/") {
 			if !SafeRootName(part) {
 				return fmt.Errorf("the source contains an unsafe name: %s", name)
 			}
@@ -170,19 +174,10 @@ func PreviewWrite(folder string) (Preview, error) {
 		if total > maxWriteTotal {
 			return errors.New("the selected save folder is too large for a single write")
 		}
-		file, err := root.Open(name)
-		if err != nil {
-			return err
-		}
-		hash := sha256.New()
-		_, copyErr := io.Copy(hash, file)
-		closeErr := file.Close()
-		if copyErr != nil || closeErr != nil {
-			return errors.Join(copyErr, closeErr)
-		}
+		names = append(names, name)
 		files = append(files, ExportFile{
 			Path: "/" + filepath.ToSlash(name),
-			Size: info.Size(), SHA256: hex.EncodeToString(hash.Sum(nil)),
+			Size: info.Size(),
 		})
 		return nil
 	})
@@ -192,6 +187,13 @@ func PreviewWrite(folder string) (Preview, error) {
 	if len(files) == 0 {
 		return Preview{}, errors.New("the selected folder contains no save files")
 	}
+	digests, err := hashRootFiles(root, names, total, nil)
+	if err != nil {
+		return Preview{}, err
+	}
+	for i := range files {
+		files[i].SHA256 = digests[i]
+	}
 	slices.SortFunc(files, func(a, b ExportFile) int { return strings.Compare(a.Path, b.Path) })
 	return Preview{Files: files, Bytes: total, Digest: previewDigest(files)}, nil
 }
@@ -199,45 +201,31 @@ func PreviewWrite(folder string) (Preview, error) {
 // PreviewRestore verifies a backup folder and previews the files a restore
 // would put back, with the backup's identity.
 func PreviewRestore(folder string) (Preview, error) {
-	data, err := os.ReadFile(filepath.Join(folder, "manifest.json"))
-	if err != nil {
-		return Preview{}, err
-	}
-	m, err := parseExportManifest(data)
-	if err != nil {
-		return Preview{}, err
-	}
-	if len(m.Entries) == 0 || len(m.Entries) > maxWriteFiles {
-		return Preview{}, errors.New("the selected backup has too many files for one restore")
-	}
-	var declared int64
-	for _, file := range m.Entries {
-		if file.Size < 0 || file.Size > maxWriteFile {
-			return Preview{}, fmt.Errorf("the selected backup has a file larger than 64 MiB: %s", file.Path)
-		}
-		declared += file.Size
-		if declared > maxWriteTotal {
-			return Preview{}, errors.New("the selected backup is too large for one restore")
-		}
-	}
-	export, err := ReadExport(folder)
-	if err != nil {
-		return Preview{}, err
-	}
-	if len(export.Files) == 0 || len(export.Files) > maxWriteFiles {
-		return Preview{}, errors.New("the selected backup has too many files for one restore")
-	}
 	var total int64
-	for _, file := range export.Files {
-		if file.Size > maxWriteFile {
-			return Preview{}, fmt.Errorf("the selected backup has a file larger than 64 MiB: %s", file.Path)
+	m, err := verifyAndLoadExportWithCheck(folder, func(m exportManifest) error {
+		if len(m.Entries) == 0 || len(m.Entries) > maxWriteFiles {
+			return errors.New("the selected backup has too many files for one restore")
 		}
-		total += file.Size
+		total = 0
+		for _, file := range m.Entries {
+			if file.Size < 0 || file.Size > maxWriteFile {
+				return fmt.Errorf("the selected backup has a file larger than 64 MiB: %s", file.Path)
+			}
+			total += file.Size
+			if total > maxWriteTotal {
+				return errors.New("the selected backup is too large for one restore")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Preview{}, err
 	}
-	if total > maxWriteTotal {
-		return Preview{}, errors.New("the selected backup is too large for one restore")
+	export, err := exportFromManifest(folder, m)
+	if err != nil {
+		return Preview{}, err
 	}
-	files := slices.Clone(export.Files)
+	files := export.Files
 	slices.SortFunc(files, func(a, b ExportFile) int { return strings.Compare(a.Path, b.Path) })
 	return Preview{
 		Files: files, Bytes: total, Digest: previewDigest(files),
@@ -255,7 +243,7 @@ func PreviewDelete(fileName string) Preview {
 // CompareWritten verifies a fresh read-back export holds every written file
 // with its written hash. Unrelated live files are expected and ignored.
 func CompareWritten(readback Export, preview Preview) error {
-	live := map[string]ExportFile{}
+	live := make(map[string]ExportFile, len(readback.Files))
 	for _, file := range readback.Files {
 		live[file.Path] = file
 	}
@@ -275,7 +263,7 @@ func CompareWritten(readback Export, preview Preview) error {
 // file and every other pre-operation file is intact.
 func CompareDeleted(readback, backup Export, fileName string) error {
 	target := "/" + fileName
-	live := map[string]ExportFile{}
+	live := make(map[string]ExportFile, len(readback.Files))
 	for _, file := range readback.Files {
 		if file.Path == target {
 			return errors.New("the deleted file is still present after commit: " + target)
@@ -302,7 +290,7 @@ func CompareExports(live, expected Export) error {
 	if len(live.Files) != len(expected.Files) {
 		return errors.New("the live save's file list differs from the export")
 	}
-	byHash := map[string]ExportFile{}
+	byHash := make(map[string]ExportFile, len(live.Files))
 	for _, file := range live.Files {
 		byHash[file.Path] = file
 	}
