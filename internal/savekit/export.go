@@ -333,6 +333,9 @@ func walkExportTree(dir string, walk func(string, fs.DirEntry) error) error {
 func walkExportTreeAt(dir, relativeDir string, walk func(string, fs.DirEntry) error) error {
 	full := dir
 	if relativeDir != "" {
+		if !validWalkRelativeDir(relativeDir) {
+			return fmt.Errorf("the scanned tree contains an unsafe directory: %s", relativeDir)
+		}
 		full = filepath.Join(dir, filepath.FromSlash(relativeDir))
 	}
 	entries, err := os.ReadDir(full)
@@ -358,6 +361,15 @@ func walkExportTreeAt(dir, relativeDir string, walk func(string, fs.DirEntry) er
 		}
 	}
 	return nil
+}
+
+func validWalkRelativeDir(path string) bool {
+	for part := range strings.SplitSeq(path, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func parseExportManifest(data []byte) (exportManifest, error) {
