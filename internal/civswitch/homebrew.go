@@ -2,8 +2,8 @@ package civswitch
 
 import (
 	"bufio"
+	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,6 +88,7 @@ func (a *Adapter) CivHomebrewProbe(ctx context.Context, address string) (CivHome
 	}
 	message := ""
 	result, err := a.runHomebrew(ctx, homebrewRequest{
+		root:   root,
 		module: "gui-civhomebrew.cjs",
 		args:   []string{"probe", a.homebrewRuntime(root), address},
 		event: func(event CivHomebrewEvent) {
@@ -119,22 +120,12 @@ func (a *Adapter) CivHomebrewProbe(ctx context.Context, address string) (CivHome
 // until the console closes it or ctx is cancelled, in which case it shuts the
 // companion down and reaps the sender.
 func (a *Adapter) CivHomebrewLaunch(ctx context.Context, address string, onEvent func(CivHomebrewEvent)) error {
-	if err := a.homebrewAddress(address); err != nil {
-		return err
-	}
-	root, err := a.homebrewRoot()
-	if err != nil {
-		return err
-	}
-	runtime, err := a.homebrewRuntimeRoot()
-	if err != nil {
-		return err
-	}
-	metadata, err := a.homebrewSource(root)
+	root, runtime, metadata, err := a.prepareHomebrewSource(address)
 	if err != nil {
 		return err
 	}
 	_, err = a.runHomebrew(ctx, homebrewRequest{
+		root:     root,
 		module:   "gui-civhomebrew.cjs",
 		args:     []string{"launch", runtime, address},
 		metadata: metadata,
@@ -149,22 +140,12 @@ func (a *Adapter) CivHomebrewInstallTrigger(ctx context.Context, address string,
 	if !confirmedSaveReplacement {
 		return "", errors.New("installing the CivHomebrew boot trigger replaces the Civilization VII single-player save files and needs explicit confirmation")
 	}
-	if err := a.homebrewAddress(address); err != nil {
-		return "", err
-	}
-	root, err := a.homebrewRoot()
-	if err != nil {
-		return "", err
-	}
-	runtime, err := a.homebrewRuntimeRoot()
-	if err != nil {
-		return "", err
-	}
-	metadata, err := a.homebrewSource(root)
+	root, runtime, metadata, err := a.prepareHomebrewSource(address)
 	if err != nil {
 		return "", err
 	}
 	result, err := a.runHomebrew(ctx, homebrewRequest{
+		root:     root,
 		module:   "gui-civhomebrew.cjs",
 		args:     []string{"install", runtime, address},
 		metadata: metadata,
@@ -184,22 +165,12 @@ func (a *Adapter) CivHomebrewInstallTrigger(ctx context.Context, address string,
 
 // CivHomebrewRestoreTrigger puts the original CivSwitch trigger back.
 func (a *Adapter) CivHomebrewRestoreTrigger(ctx context.Context, address string, onEvent func(CivHomebrewEvent)) error {
-	if err := a.homebrewAddress(address); err != nil {
-		return err
-	}
-	root, err := a.homebrewRoot()
-	if err != nil {
-		return err
-	}
-	runtime, err := a.homebrewRuntimeRoot()
-	if err != nil {
-		return err
-	}
-	metadata, err := a.homebrewSource(root)
+	root, runtime, metadata, err := a.prepareHomebrewSource(address)
 	if err != nil {
 		return err
 	}
 	_, err = a.runHomebrew(ctx, homebrewRequest{
+		root:     root,
 		module:   "gui-civhomebrew.cjs",
 		args:     []string{"restore", runtime, address},
 		metadata: metadata,
@@ -219,6 +190,7 @@ func (a *Adapter) CivHomebrewShutdown(ctx context.Context, address string) (CivH
 		return CivHomebrewStop{}, err
 	}
 	result, err := a.runHomebrew(ctx, homebrewRequest{
+		root:   root,
 		module: "gui-civhomebrew.cjs",
 		args:   []string{"shutdown", a.homebrewRuntime(root), address},
 	})
@@ -252,6 +224,7 @@ func (a *Adapter) CivHomebrewInstallPackage(ctx context.Context, address, packag
 		return CivHomebrewApp{}, err
 	}
 	result, err := a.runHomebrew(ctx, homebrewRequest{
+		root:   root,
 		module: "gui-civswitch-package.cjs",
 		args:   []string{"install", a.homebrewRuntime(root), address, file},
 		event:  onEvent,
@@ -338,6 +311,25 @@ func (a *Adapter) homebrewRuntimeRoot() (string, error) {
 	return a.options.HomebrewRuntimeRoot, nil
 }
 
+func (a *Adapter) prepareHomebrewSource(address string) (string, string, json.RawMessage, error) {
+	if err := a.homebrewAddress(address); err != nil {
+		return "", "", nil, err
+	}
+	root, err := a.homebrewRoot()
+	if err != nil {
+		return "", "", nil, err
+	}
+	runtime, err := a.homebrewRuntimeRoot()
+	if err != nil {
+		return "", "", nil, err
+	}
+	metadata, err := a.homebrewSource(root)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return root, runtime, metadata, nil
+}
+
 // homebrewSource places the already verified upstream CivHomebrew tree in the
 // plugin's own source cache, so no second download or extraction is needed.
 func (a *Adapter) homebrewSource(pluginRoot string) (json.RawMessage, error) {
@@ -351,10 +343,10 @@ func (a *Adapter) homebrewSource(pluginRoot string) (json.RawMessage, error) {
 	if err := json.Unmarshal(metadata, &pin); err != nil || !commitID(pin.Commit) {
 		return nil, errors.New("the pinned CivHomebrew source metadata is invalid")
 	}
-	upstream, _, err := plugins.CivHomebrewSourceRoot(a.options.ToolRoot, a.options.Manifest)
-	if err != nil {
+	if err := plugins.VerifyUpstreamArtifact(a.options.ToolRoot, "", "civhomebrew"); err != nil {
 		return nil, fmt.Errorf("the verified CivHomebrew source is not installed: %w", err)
 	}
+	upstream := filepath.Join(a.options.ToolRoot, "upstream", "civhomebrew")
 	cache := filepath.Join(a.options.Support, "civswitch", "civhomebrew", "source", pin.Commit)
 	if err := a.syncHomebrewCache(upstream, cache); err != nil {
 		return nil, err
@@ -375,6 +367,7 @@ func (a *Adapter) syncHomebrewCache(upstream, cache string) error {
 }
 
 func copyTree(source, target string) error {
+	buf := make([]byte, 32<<10)
 	return filepath.WalkDir(source, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -390,11 +383,19 @@ func copyTree(source, target string) error {
 		if !entry.Type().IsRegular() {
 			return fmt.Errorf("unexpected CivHomebrew source entry: %s", relative)
 		}
-		data, err := os.ReadFile(name)
+		input, err := os.Open(name)
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(destination, data, 0o600)
+		output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+		if err != nil {
+			input.Close()
+			return err
+		}
+		_, copyErr := io.CopyBuffer(output, input, buf)
+		inputErr := input.Close()
+		outputErr := output.Close()
+		return errors.Join(copyErr, inputErr, outputErr)
 	})
 }
 
@@ -402,12 +403,18 @@ func commitID(value string) bool {
 	if len(value) != 40 {
 		return false
 	}
-	_, err := hex.DecodeString(value)
-	return err == nil
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 // homebrewRequest is one plugin script invocation.
 type homebrewRequest struct {
+	root     string
 	module   string
 	args     []string
 	metadata json.RawMessage
@@ -423,9 +430,9 @@ func (a *Adapter) runHomebrew(ctx context.Context, request homebrewRequest) (jso
 	if a.options.Support == "" || !filepath.IsAbs(a.options.Support) {
 		return nil, errors.New("CivHomebrew needs an absolute support root")
 	}
-	root, err := a.homebrewRoot()
-	if err != nil {
-		return nil, err
+	root := request.root
+	if root == "" {
+		return nil, errors.New("CivHomebrew plugin root is not verified")
 	}
 	config := homebrewConfig{
 		Module:        filepath.Join(root, "scripts", request.module),
@@ -496,15 +503,17 @@ func decodeHomebrewEvents(stdout io.Reader, onEvent func(CivHomebrewEvent)) (jso
 	var result json.RawMessage
 	var failure error
 	reader := bufio.NewReaderSize(stdout, 64<<10)
+	scratch := make([]byte, 0, 64<<10)
 	for {
-		line, err := readLine(reader, homebrewEventLine)
-		if line != "" && strings.HasPrefix(line, homebrewPrefix) {
+		line, err := readLineScratch(reader, homebrewEventLine, scratch)
+		scratch = line
+		if len(line) != 0 && bytes.HasPrefix(line, []byte(homebrewPrefix)) {
 			var event struct {
 				Type    string          `json:"type"`
 				Message string          `json:"message"`
 				Result  json.RawMessage `json:"result"`
 			}
-			if json.Unmarshal([]byte(strings.TrimPrefix(line, homebrewPrefix)), &event) == nil && event.Type != "" {
+			if json.Unmarshal(line[len(homebrewPrefix):], &event) == nil && event.Type != "" {
 				switch event.Type {
 				case "result":
 					result = event.Result
@@ -528,7 +537,12 @@ func decodeHomebrewEvents(stdout io.Reader, onEvent func(CivHomebrewEvent)) (jso
 // readLine reads one newline-terminated line, keeping at most limit bytes and
 // discarding the rest, so one oversized event cannot exhaust memory.
 func readLine(reader *bufio.Reader, limit int) (string, error) {
-	var line []byte
+	line, err := readLineScratch(reader, limit, nil)
+	return string(line), err
+}
+
+func readLineScratch(reader *bufio.Reader, limit int, scratch []byte) ([]byte, error) {
+	line := scratch[:0]
 	for {
 		chunk, err := reader.ReadSlice('\n')
 		if len(line) < limit {
@@ -541,7 +555,10 @@ func readLine(reader *bufio.Reader, limit int) (string, error) {
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
-		return strings.TrimRight(string(line), "\r\n"), err
+		for len(line) > 0 && (line[len(line)-1] == '\r' || line[len(line)-1] == '\n') {
+			line = line[:len(line)-1]
+		}
+		return line, err
 	}
 }
 

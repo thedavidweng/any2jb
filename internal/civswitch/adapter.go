@@ -118,23 +118,28 @@ func (a *Adapter) verifyComponent(id string) error {
 func (a *Adapter) Writer() session.CivSwitchWriter { return a }
 
 func (a *Adapter) Availability() error {
+	_, err := a.availability()
+	return err
+}
+
+func (a *Adapter) availability() (bool, error) {
 	if a.options.Manifest == nil {
-		return locales.Key("dynCivManifestUnavailable")
+		return false, locales.Key("dynCivManifestUnavailable")
 	}
 	d, err := a.options.Manifest.DistributionFor(payloadComponent)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if a.options.DeveloperSourceRoot != "" {
 		if d.Decision == "excluded" {
-			return locales.Format("dynCivUnavailable", map[string]any{
+			return false, locales.Format("dynCivUnavailable", map[string]any{
 				"reason": locales.DistributionReason(payloadComponent, d.Reason),
 			})
 		}
 		if !filepath.IsAbs(a.options.DeveloperSourceRoot) {
-			return locales.Key("dynCivRootAbsolute")
+			return false, locales.Key("dynCivRootAbsolute")
 		}
-		return nil
+		return false, nil
 	}
 	root := a.componentRoot(payloadComponent)
 	permitted := d.Available()
@@ -142,29 +147,30 @@ func (a *Adapter) Availability() error {
 		permitted = d.Permitted()
 	}
 	if !permitted || root == "" {
-		return locales.Format("dynCivUnavailable", map[string]any{
+		return false, locales.Format("dynCivUnavailable", map[string]any{
 			"reason": locales.DistributionReason(payloadComponent, d.Reason),
 		})
 	}
 	if !filepath.IsAbs(root) {
-		return locales.Key("dynCivRootAbsolute")
+		return false, locales.Key("dynCivRootAbsolute")
 	}
 	if a.options.ToolRoot == "" {
-		return nil
+		return false, nil
 	}
 	// The payload ships in the civswitch-usb plugin now, so an uninstalled
 	// plugin is the ordinary "not staged yet" answer rather than a failure.
 	if err := a.verifyComponent(payloadComponent); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return locales.Key("dynCivNotStaged")
+			return false, locales.Key("dynCivNotStaged")
 		}
-		return err
+		return false, err
 	}
-	return nil
+	return true, nil
 }
 
 func (a *Adapter) verifySource() error {
-	if err := a.Availability(); err != nil {
+	payloadVerified, err := a.availability()
+	if err != nil {
 		return err
 	}
 	ids := []string{payloadComponent}
@@ -179,6 +185,9 @@ func (a *Adapter) verifySource() error {
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return locales.Key("dynCivRootNotDirectory")
+		}
+		if id == payloadComponent && payloadVerified {
+			continue
 		}
 		if err := a.verifyComponent(id); err != nil {
 			return err
