@@ -16,6 +16,8 @@ import (
 	"github.com/thedavidweng/any2jb/internal/session"
 )
 
+const helperCloseTimeout = 3 * time.Second
+
 type helperProcess struct {
 	owner     *Darwin
 	run       session.Run
@@ -35,6 +37,12 @@ type helperProcess struct {
 	owned     chan struct{}
 	lease     *os.File
 	audit     *usbAudit
+}
+
+func closeWithTimeout(p *helperProcess) error {
+	cleanup, cancel := context.WithTimeout(context.Background(), helperCloseTimeout)
+	defer cancel()
+	return p.close(cleanup)
 }
 
 func (p *helperProcess) closeInput() error {
