@@ -3,6 +3,7 @@ package devtools
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -57,7 +58,7 @@ func startSupervised(cmd *exec.Cmd) (*supervised, error) {
 		return nil, err
 	}
 	s := &supervised{
-		cmd: cmd, lines: make(chan string), done: make(chan struct{}),
+		cmd: cmd, lines: make(chan string, 64), done: make(chan struct{}),
 		stderr: &tail{limit: stderrTail},
 	}
 	var wg sync.WaitGroup
@@ -88,6 +89,97 @@ func (s *supervised) Stop(ctx context.Context) error {
 	return procgroup.Stop(ctx, s.cmd, s.done, true, stopGrace, stopGrace)
 }
 
+type readySession[T any] struct {
+	proc     *supervised
+	consumed chan struct{}
+	mu       sync.RWMutex
+	ready    T
+}
+
+type readySessionSpec[T any] struct {
+	timeout           time.Duration
+	exitedBeforeReady string
+	timeoutMessage    string
+	parse             func(string) (T, bool)
+	classify          func(T) (bool, error)
+	onEvent           func(T)
+}
+
+func startReadySession[T any](ctx context.Context, cmd *exec.Cmd, spec readySessionSpec[T]) (*readySession[T], error) {
+	proc, err := startSupervised(cmd)
+	if err != nil {
+		return nil, err
+	}
+	session := &readySession[T]{proc: proc, consumed: make(chan struct{})}
+	ready := make(chan T, 1)
+	failed := make(chan error, 1)
+	go func() {
+		defer close(session.consumed)
+		for line := range proc.lines {
+			event, ok := spec.parse(line)
+			if !ok {
+				continue
+			}
+			isReady, failure := spec.classify(event)
+			if isReady {
+				session.setReady(event)
+				select {
+				case ready <- event:
+				default:
+				}
+			}
+			if failure != nil {
+				select {
+				case failed <- failure:
+				default:
+				}
+			}
+			if spec.onEvent != nil {
+				spec.onEvent(event)
+			}
+		}
+	}()
+	timeout := time.NewTimer(spec.timeout)
+	defer timeout.Stop()
+	select {
+	case <-ready:
+		return session, nil
+	case failure := <-failed:
+		return nil, session.abort(failure)
+	case <-proc.done:
+		if proc.err == nil {
+			return nil, session.abort(errors.New(spec.exitedBeforeReady))
+		}
+		return nil, session.abort(proc.exitError())
+	case <-ctx.Done():
+		return nil, session.abort(ctx.Err())
+	case <-timeout.C:
+		return nil, session.abort(errors.New(spec.timeoutMessage))
+	}
+}
+
+func (s *readySession[T]) setReady(event T) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ready = event
+}
+
+func (s *readySession[T]) readySnapshot() T {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ready
+}
+
+func (s *readySession[T]) Stop(ctx context.Context) error {
+	return s.proc.Stop(ctx)
+}
+
+func (s *readySession[T]) abort(failure error) error {
+	_ = s.proc.Stop(context.Background())
+	<-s.consumed
+	return failure
+}
+
 // runSupervised runs cmd to completion, forwarding stdout lines to onLine and
 // stopping the whole group when ctx is done. It returns the captured stdout.
 func runSupervised(ctx context.Context, cmd *exec.Cmd, onLine func(string)) (string, error) {
@@ -105,9 +197,12 @@ func runSupervised(ctx context.Context, cmd *exec.Cmd, onLine func(string)) (str
 	}()
 	var captured strings.Builder
 	for line := range s.lines {
-		if captured.Len() < maxCapturedOutput {
-			captured.WriteString(line)
-			captured.WriteByte('\n')
+		if remaining := maxCapturedOutput - captured.Len(); remaining > 0 {
+			write := min(len(line), remaining)
+			captured.WriteString(line[:write])
+			if write < remaining {
+				captured.WriteByte('\n')
+			}
 		}
 		if onLine != nil {
 			onLine(line)
@@ -151,11 +246,26 @@ type tail struct {
 func (t *tail) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.buf = append(t.buf, p...)
-	if len(t.buf) > t.limit {
-		copy(t.buf, t.buf[len(t.buf)-t.limit:])
-		t.buf = t.buf[:t.limit]
+	if t.limit <= 0 {
+		t.buf = nil
+		return len(p), nil
 	}
+	if cap(t.buf) < t.limit {
+		buf := make([]byte, t.limit)
+		copy(buf, t.buf)
+		t.buf = buf[:len(t.buf)]
+	}
+	if len(p) >= t.limit {
+		copy(t.buf[:t.limit], p[len(p)-t.limit:])
+		t.buf = t.buf[:t.limit]
+		return len(p), nil
+	}
+	if overflow := len(t.buf) + len(p) - t.limit; overflow > 0 {
+		copy(t.buf, t.buf[overflow:])
+		t.buf = t.buf[:len(t.buf)-overflow]
+	}
+	copy(t.buf[len(t.buf):len(t.buf)+len(p)], p)
+	t.buf = t.buf[:len(t.buf)+len(p)]
 	return len(p), nil
 }
 

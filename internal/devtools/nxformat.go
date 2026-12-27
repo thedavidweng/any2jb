@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // NXFormatAction is one NXFormat operation. The values match the nxconvert
@@ -93,15 +95,13 @@ func (c Config) packNXFormat(ctx context.Context, binary string, req NXFormatReq
 	if source == destination {
 		return NXFormatResult{}, errors.New("the .nx destination must differ from the source")
 	}
-	if !strings.EqualFold(filepath.Ext(destination), ".nx") {
-		return NXFormatResult{}, errors.New("choose a .nx destination")
-	}
-	if _, err := os.Lstat(destination); !errors.Is(err, os.ErrNotExist) {
-		return NXFormatResult{}, errors.New("the .nx destination already exists")
-	}
-	parent, err := os.Lstat(filepath.Dir(destination))
-	if err != nil || !parent.IsDir() {
-		return NXFormatResult{}, errors.New("the destination folder is missing")
+	if _, err := newOutputWithExt(destination, ".nx", outputPathMessages{
+		choose:    "choose a .nx destination",
+		extension: "choose a .nx destination",
+		exists:    "the .nx destination already exists",
+		parent:    "the destination folder is missing",
+	}); err != nil {
+		return NXFormatResult{}, err
 	}
 	stat, err := os.Lstat(source)
 	if err != nil {
@@ -149,14 +149,7 @@ func (c Config) execNXFormat(ctx context.Context, binary string, args []string, 
 
 // nxArchive validates an existing .nx file.
 func nxArchive(path string) (string, error) {
-	if path == "" || !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".nx") {
-		return "", errors.New("choose an existing .nx file")
-	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return "", errors.New("the selected .nx file is missing or unsafe")
-	}
-	return path, nil
+	return existingRegularWithExt(path, ".nx", "choose an existing .nx file", "the selected .nx file is missing or unsafe")
 }
 
 // parseProgress reads one "@PROGRESS" line. nxconvert reports either
@@ -167,37 +160,143 @@ func parseProgress(line string) (Progress, bool) {
 	if !ok {
 		return Progress{}, false
 	}
-	fields := strings.Fields(rest)
-	if len(fields) == 0 {
+	scanner := fieldScanner{input: rest}
+	first, ok := scanner.next()
+	if !ok {
 		return Progress{}, false
 	}
 	var progress Progress
-	if strings.Contains(fields[0], "=") {
-		var message []string
-		for _, field := range fields {
-			key, value, ok := strings.Cut(field, "=")
-			if !ok {
-				continue
+	message := progressMessage{capacity: len(rest)}
+	if strings.Contains(first, "=") {
+		field := first
+		for {
+			if key, value, ok := strings.Cut(field, "="); ok {
+				switch {
+				case asciiLowerEqual(key, "stage"):
+					progress.Stage = value
+				case asciiLowerEqual(key, "percent"):
+					progress.Percent = parsePercent(value)
+				case asciiLowerEqual(key, "message"):
+					message.add(value)
+				}
 			}
-			switch strings.ToLower(key) {
-			case "stage":
-				progress.Stage = value
-			case "percent":
-				progress.Percent = parsePercent(value)
-			case "message":
-				message = append(message, value)
+			var more bool
+			field, more = scanner.next()
+			if !more {
+				break
 			}
 		}
-		progress.Message = strings.Join(message, " ")
+		progress.Message = message.string()
 		return progress, true
 	}
-	progress.Stage = fields[0]
-	if len(fields) > 1 {
-		progress.Percent = parsePercent(fields[1])
-		fields = fields[1:]
+	progress.Stage = first
+	if percent, ok := scanner.next(); ok {
+		progress.Percent = parsePercent(percent)
 	}
-	progress.Message = strings.Join(fields[1:], " ")
+	for field, ok := scanner.next(); ok; field, ok = scanner.next() {
+		message.add(field)
+	}
+	progress.Message = message.string()
 	return progress, true
+}
+
+type progressMessage struct {
+	first    string
+	builder  strings.Builder
+	count    int
+	capacity int
+}
+
+func (m *progressMessage) add(value string) {
+	if m.count == 0 {
+		m.first = value
+	} else {
+		if m.count == 1 {
+			m.builder.Grow(m.capacity)
+			m.builder.WriteString(m.first)
+		}
+		m.builder.WriteByte(' ')
+		m.builder.WriteString(value)
+	}
+	m.count++
+}
+
+func (m *progressMessage) string() string {
+	if m.count == 1 {
+		return m.first
+	}
+	if m.count > 1 {
+		return m.builder.String()
+	}
+	return ""
+}
+
+type fieldScanner struct {
+	input  string
+	offset int
+}
+
+func (s *fieldScanner) next() (string, bool) {
+	input := s.input
+	offset := s.offset
+	for offset < len(input) {
+		char := input[offset]
+		if char == ' ' || char >= '\t' && char <= '\r' {
+			offset++
+			continue
+		}
+		if char < utf8.RuneSelf {
+			break
+		}
+		width, space := unicodeWhitespaceAt(input, offset)
+		if !space {
+			break
+		}
+		offset += width
+	}
+	if offset == len(input) {
+		s.offset = offset
+		return "", false
+	}
+	start := offset
+	for offset < len(input) {
+		char := input[offset]
+		if char < utf8.RuneSelf {
+			if char == ' ' || char >= '\t' && char <= '\r' {
+				break
+			}
+			offset++
+			continue
+		}
+		width, space := unicodeWhitespaceAt(input, offset)
+		if space {
+			break
+		}
+		offset += width
+	}
+	s.offset = offset
+	return input[start:offset], true
+}
+
+func unicodeWhitespaceAt(input string, offset int) (int, bool) {
+	char, width := utf8.DecodeRuneInString(input[offset:])
+	return width, unicode.IsSpace(char)
+}
+
+func asciiLowerEqual(value, lower string) bool {
+	if len(value) != len(lower) {
+		return false
+	}
+	for index := 0; index < len(value); index++ {
+		char := value[index]
+		if char >= 'A' && char <= 'Z' {
+			char += 'a' - 'A'
+		}
+		if char != lower[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func parsePercent(value string) float64 {
