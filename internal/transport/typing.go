@@ -205,12 +205,16 @@ func bootstrapPlan(text string) ([][][8]byte, int, error) {
 			used++
 			inherited++
 		}
-		encoded, err := encodeInto(strokes[used:], text[bodyStart:lineEnd])
+		encoded, err := encodeIntoNormalized(strokes[used:], text[bodyStart:lineEnd])
 		if err != nil {
 			return nil, 0, err
 		}
 		used += encoded
-		strokes = strokes[:used]
+		if used == 0 {
+			strokes = nil
+		} else {
+			strokes = strokes[:used]
+		}
 		total += used
 		plan = append(plan, strokes)
 		start = lineEnd
@@ -343,4 +347,46 @@ func encodeInto(reports [][8]byte, text string) (int, error) {
 		used++
 	}
 	return used, nil
+}
+
+type crlfNormalizer struct {
+	text string
+	pos  int
+}
+
+func (n *crlfNormalizer) next() (byte, bool) {
+	if n.pos >= len(n.text) {
+		return 0, false
+	}
+	c := n.text[n.pos]
+	if c == '\r' && n.pos+1 < len(n.text) && n.text[n.pos+1] == '\n' {
+		n.pos += 2
+		return '\n', true
+	}
+	n.pos++
+	return c, true
+}
+
+func encodeIntoNormalized(reports [][8]byte, text string) (int, error) {
+	normalized := crlfNormalizer{text: text}
+	used := 0
+	for {
+		c, ok := normalized.next()
+		if !ok {
+			return used, nil
+		}
+		if c == '\r' {
+			peek := normalized
+			if next, ok := peek.next(); ok && next == '\n' {
+				continue
+			}
+			return 0, errors.New("text requires printable US ASCII, tabs or line breaks")
+		}
+		entry, ok := encodeASCIIByte(c)
+		if !ok {
+			return 0, errors.New("text requires printable US ASCII, tabs or line breaks")
+		}
+		reports[used] = [8]byte{entry.mods, 0, entry.key}
+		used++
+	}
 }
