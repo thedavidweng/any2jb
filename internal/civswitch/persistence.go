@@ -1,6 +1,7 @@
 package civswitch
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"hash"
 	"hash/fnv"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -223,6 +225,8 @@ type backupReceiver struct {
 	total            int
 	files            []backupFile
 	current          *os.File
+	writer           *bufio.Writer
+	chunkBuf         []byte
 	name             string
 	size, written    int
 	digest           hash.Hash
@@ -271,6 +275,7 @@ func (r *backupReceiver) begin(frame backupFrame) error {
 		return err
 	}
 	r.temp, r.started, r.expected, r.chunkSize = temp, true, frame.Count, frame.ChunkSize
+	r.chunkBuf = make([]byte, frame.ChunkSize)
 	if err := os.Mkdir(filepath.Join(temp, "files"), 0o700); err != nil {
 		return err
 	}
@@ -298,8 +303,22 @@ func (r *backupReceiver) openFile(frame backupFrame) error {
 	if err != nil {
 		return err
 	}
+	if r.writer == nil {
+		r.writer = bufio.NewWriterSize(file, 32<<10)
+	} else {
+		r.writer.Reset(file)
+	}
 	r.current, r.name, r.size, r.written = file, name, frame.Size, 0
-	r.digest, r.checksum = sha256.New(), fnv.New32a()
+	if r.digest == nil {
+		r.digest = sha256.New()
+	} else {
+		r.digest.Reset()
+	}
+	if r.checksum == nil {
+		r.checksum = fnv.New32a()
+	} else {
+		r.checksum.Reset()
+	}
 	return nil
 }
 
@@ -307,14 +326,15 @@ func (r *backupReceiver) chunk(frame backupFrame) error {
 	if r.current == nil || frame.Offset != r.written || len(frame.Hex) > 2*r.chunkSize {
 		return errors.New("invalid CivSwitch save backup chunk")
 	}
-	data, err := hex.DecodeString(frame.Hex)
+	decoded, err := hex.Decode(r.chunkBuf, []byte(frame.Hex))
 	if err != nil {
 		return errors.New("invalid CivSwitch save backup chunk encoding")
 	}
+	data := r.chunkBuf[:decoded]
 	if r.written+len(data) > r.size || r.total+len(data) > maxBackupBytes {
 		return errors.New("CivSwitch save backup exceeds its declared size")
 	}
-	if _, err := r.current.Write(data); err != nil {
+	if _, err := r.writer.Write(data); err != nil {
 		return err
 	}
 	r.digest.Write(data)
@@ -328,6 +348,9 @@ func (r *backupReceiver) closeFile(frame backupFrame) error {
 	if r.current == nil || frame.Size != r.size || r.written != r.size || frame.FNV32 != padded(r.checksum.Sum32()) {
 		return errors.New("CivSwitch save backup length or checksum mismatch")
 	}
+	if err := r.writer.Flush(); err != nil {
+		return err
+	}
 	if err := r.current.Sync(); err != nil {
 		return err
 	}
@@ -335,6 +358,7 @@ func (r *backupReceiver) closeFile(frame backupFrame) error {
 		return err
 	}
 	r.current = nil
+	r.writer.Reset(io.Discard)
 	r.files = append(r.files, backupFile{
 		Name: r.name, Size: r.size,
 		SHA256: hex.EncodeToString(r.digest.Sum(nil)), FNV32: frame.FNV32,
@@ -362,13 +386,11 @@ func (r *backupReceiver) commit() (string, error) {
 	if !r.complete {
 		return "", errors.New("the console did not complete the Civilization VII save backup")
 	}
+	digest := sha256.New()
+	buf := make([]byte, 32<<10)
 	for _, file := range r.files {
-		data, err := r.root.ReadFile(filepath.Join("files", file.Name))
-		if err != nil {
+		if err := verifyFileDigest(r.root, filepath.Join("files", file.Name), file.Size, file.SHA256, digest, buf); err != nil {
 			return "", err
-		}
-		if len(data) != file.Size || hex.EncodeToString(sha256Sum(data)) != file.SHA256 {
-			return "", errors.New("the retained CivSwitch backup does not match the console save")
 		}
 	}
 	record, err := json.MarshalIndent(map[string]any{
@@ -389,6 +411,23 @@ func (r *backupReceiver) commit() (string, error) {
 	return final, nil
 }
 
+func verifyFileDigest(root *os.Root, rel string, expectedSize int, expectedSHA256 string, h hash.Hash, buf []byte) error {
+	h.Reset()
+	file, err := root.Open(rel)
+	if err != nil {
+		return err
+	}
+	size, copyErr := io.CopyBuffer(h, file, buf)
+	closeErr := file.Close()
+	if err := errors.Join(copyErr, closeErr); err != nil {
+		return err
+	}
+	if size != int64(expectedSize) || hex.EncodeToString(h.Sum(nil)) != expectedSHA256 {
+		return errors.New("the retained CivSwitch backup does not match the console save")
+	}
+	return nil
+}
+
 func sha256Sum(data []byte) []byte {
 	sum := sha256.Sum256(data)
 	return sum[:]
@@ -398,6 +437,9 @@ func (r *backupReceiver) discard() {
 	if r.current != nil {
 		r.current.Close()
 		r.current = nil
+	}
+	if r.writer != nil {
+		r.writer.Reset(io.Discard)
 	}
 	if r.root != nil {
 		r.root.Close()

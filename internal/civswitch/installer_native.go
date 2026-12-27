@@ -250,16 +250,37 @@ await log(e.stack);
 `
 
 func buildStageHex(coreJS []byte) (stageHex, asciiWrapped string, err error) {
-	normalized := strings.ReplaceAll(string(coreJS), "\r\n", "\n")
-	wrapped := "(async function() {\ntry{\n" + normalized +
-		"\n} catch (e) {\nawait log('EXCEPTION: ' + e.message);\nawait log(e.stack);\n}\n})();"
+	const prefix = "(async function() {\ntry{\n"
+	const suffix = "\n} catch (e) {\nawait log('EXCEPTION: ' + e.message);\nawait log(e.stack);\n}\n})();"
 	var ascii bytes.Buffer
-	ascii.Grow(len(wrapped))
-	for i := 0; i < len(wrapped); i++ {
-		if wrapped[i] < 0x80 {
-			ascii.WriteByte(wrapped[i])
+	ascii.Grow(len(prefix) + len(coreJS) + len(suffix))
+	ascii.WriteString(prefix)
+	run := -1
+	for i := 0; i < len(coreJS); i++ {
+		if coreJS[i] == '\r' && i+1 < len(coreJS) && coreJS[i+1] == '\n' {
+			if run >= 0 {
+				ascii.Write(coreJS[run:i])
+				run = -1
+			}
+			ascii.WriteByte('\n')
+			i++
+			continue
+		}
+		if coreJS[i] < 0x80 {
+			if run < 0 {
+				run = i
+			}
+			continue
+		}
+		if run >= 0 {
+			ascii.Write(coreJS[run:i])
+			run = -1
 		}
 	}
+	if run >= 0 {
+		ascii.Write(coreJS[run:])
+	}
+	ascii.WriteString(suffix)
 	var compressed bytes.Buffer
 	writer, err := flate.NewWriter(&compressed, flate.BestCompression)
 	if err != nil {
