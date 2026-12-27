@@ -101,6 +101,73 @@ func parseIntRange(text string, low, high int) (int, error) {
 	return n, nil
 }
 
+type helperFlags struct {
+	controller   string
+	timeoutSec   int
+	validateOnly bool
+	payloadPath  string
+	dryRun       bool
+}
+
+func parseHelperFlags(args []string, civswitch bool) (helperFlags, bool) {
+	flags := helperFlags{
+		controller: os.Getenv("MAC2JB_CONTROLLER"),
+		timeoutSec: 4,
+	}
+	if raw := os.Getenv("MAC2JB_ENUMERATION_TIMEOUT_SECONDS"); raw != "" {
+		n, err := parseIntRange(raw, 1, 120)
+		if err != nil {
+			return helperFlags{}, false
+		}
+		flags.timeoutSec = n
+	}
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--validate":
+			if civswitch {
+				return helperFlags{}, false
+			}
+			flags.validateOnly = true
+		case "--payload":
+			if !civswitch || i+1 >= len(args) {
+				return helperFlags{}, false
+			}
+			i++
+			flags.payloadPath = args[i]
+		case "--controller":
+			if i+1 >= len(args) {
+				return helperFlags{}, false
+			}
+			i++
+			flags.controller = args[i]
+		case "--enumeration-timeout-seconds":
+			if i+1 >= len(args) {
+				return helperFlags{}, false
+			}
+			i++
+			n, err := parseIntRange(args[i], 1, 120)
+			if err != nil {
+				return helperFlags{}, false
+			}
+			flags.timeoutSec = n
+		case "--dry-run":
+			if !civswitch {
+				return helperFlags{}, false
+			}
+			flags.dryRun = true
+		default:
+			return helperFlags{}, false
+		}
+	}
+	return flags, true
+}
+
+func helperSignals() (chan os.Signal, func()) {
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	return sigCh, func() { signal.Stop(sigCh) }
+}
+
 // RunHelper executes the narrowly scoped Linux USB HID helper mode. It never
 // accepts shell commands, arbitrary ConfigFS paths, or network parameters.
 func RunHelper(args []string, in io.Reader, out io.Writer) int {
@@ -126,45 +193,25 @@ type reportPacket struct {
 	err    error
 }
 
-func runKeyboardHelper(roots Roots, args []string, in io.Reader, out io.Writer) int {
-	controller := os.Getenv("MAC2JB_CONTROLLER")
-	timeoutSec := 4
-	if raw := os.Getenv("MAC2JB_ENUMERATION_TIMEOUT_SECONDS"); raw != "" {
-		n, err := parseIntRange(raw, 1, 120)
-		if err != nil {
-			return 2
-		}
-		timeoutSec = n
-	}
-	validateOnly := false
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--validate":
-			validateOnly = true
-		case "--controller":
-			if i+1 >= len(args) {
-				return 2
-			}
-			i++
-			controller = args[i]
-		case "--enumeration-timeout-seconds":
-			if i+1 >= len(args) {
-				return 2
-			}
-			i++
-			n, err := parseIntRange(args[i], 1, 120)
-			if err != nil {
-				return 2
-			}
-			timeoutSec = n
-		default:
-			return 2
-		}
-	}
+func writeKeyboardSent(out io.Writer, count int, buffer *[64]byte) {
+	n := copy(buffer[:], "MAC2JB_KEYBOARD_SENT ")
+	n = len(strconv.AppendInt(buffer[:n], int64(count), 10))
+	buffer[n] = '\n'
+	n++
+	_, _ = out.Write(buffer[:n])
+}
 
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
+func runKeyboardHelper(roots Roots, args []string, in io.Reader, out io.Writer) int {
+	flags, ok := parseHelperFlags(args, false)
+	if !ok {
+		return 2
+	}
+	controller := flags.controller
+	timeoutSec := flags.timeoutSec
+	validateOnly := flags.validateOnly
+
+	sigCh, stopSignals := helperSignals()
+	defer stopSignals()
 
 	packets := make(chan reportPacket, 16)
 	go func() {
@@ -236,6 +283,7 @@ func runKeyboardHelper(roots Roots, args []string, in io.Reader, out io.Writer) 
 
 	exitCode := 0
 	count := 0
+	var ackBuffer [64]byte
 	processPacket := func(pkt reportPacket) (done bool) {
 		if errors.Is(pkt.err, io.EOF) {
 			return true
@@ -252,7 +300,7 @@ func runKeyboardHelper(roots Roots, args []string, in io.Reader, out io.Writer) 
 			return true
 		}
 		count++
-		fmt.Fprintf(out, "MAC2JB_KEYBOARD_SENT %d\n", count)
+		writeKeyboardSent(out, count, &ackBuffer)
 		return false
 	}
 
@@ -290,47 +338,14 @@ release:
 }
 
 func runCivSwitchHelper(roots Roots, sleepMS func(context.Context, int) error, args []string, in io.Reader, out io.Writer) int {
-	var payloadPath string
-	controller := os.Getenv("MAC2JB_CONTROLLER")
-	timeoutSec := 4
-	if raw := os.Getenv("MAC2JB_ENUMERATION_TIMEOUT_SECONDS"); raw != "" {
-		n, err := parseIntRange(raw, 1, 120)
-		if err != nil {
-			return 2
-		}
-		timeoutSec = n
+	flags, ok := parseHelperFlags(args, true)
+	if !ok {
+		return 2
 	}
-	dryRun := false
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--payload":
-			if i+1 >= len(args) {
-				return 2
-			}
-			i++
-			payloadPath = args[i]
-		case "--controller":
-			if i+1 >= len(args) {
-				return 2
-			}
-			i++
-			controller = args[i]
-		case "--enumeration-timeout-seconds":
-			if i+1 >= len(args) {
-				return 2
-			}
-			i++
-			n, err := parseIntRange(args[i], 1, 120)
-			if err != nil {
-				return 2
-			}
-			timeoutSec = n
-		case "--dry-run":
-			dryRun = true
-		default:
-			return 2
-		}
-	}
+	payloadPath := flags.payloadPath
+	controller := flags.controller
+	timeoutSec := flags.timeoutSec
+	dryRun := flags.dryRun
 	if payloadPath == "" || !filepath.IsAbs(payloadPath) || !ValidUDCName(controller) || strings.HasPrefix(controller, "usb-drd") {
 		return 2
 	}
@@ -352,9 +367,8 @@ func runCivSwitchHelper(roots Roots, sleepMS func(context.Context, int) error, a
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
+	sigCh, stopSignals := helperSignals()
+	defer stopSignals()
 	go func() {
 		select {
 		case <-ctx.Done():
