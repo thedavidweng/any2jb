@@ -349,35 +349,13 @@ func encodeInto(reports [][8]byte, text string) (int, error) {
 	return used, nil
 }
 
-type crlfNormalizer struct {
-	text string
-	pos  int
-}
-
-func (n *crlfNormalizer) next() (byte, bool) {
-	if n.pos >= len(n.text) {
-		return 0, false
-	}
-	c := n.text[n.pos]
-	if c == '\r' && n.pos+1 < len(n.text) && n.text[n.pos+1] == '\n' {
-		n.pos += 2
-		return '\n', true
-	}
-	n.pos++
-	return c, true
-}
-
 func encodeIntoNormalized(reports [][8]byte, text string) (int, error) {
-	normalized := crlfNormalizer{text: text}
 	used := 0
-	for {
-		c, ok := normalized.next()
-		if !ok {
-			return used, nil
-		}
+	for i := 0; i < len(text); i++ {
+		c := text[i]
 		if c == '\r' {
-			peek := normalized
-			if next, ok := peek.next(); ok && next == '\n' {
+			if i+1 < len(text) && text[i+1] == '\n' ||
+				i+2 < len(text) && text[i+1] == '\r' && text[i+2] == '\n' {
 				continue
 			}
 			return 0, errors.New("text requires printable US ASCII, tabs or line breaks")
@@ -389,4 +367,5 @@ func encodeIntoNormalized(reports [][8]byte, text string) (int, error) {
 		reports[used] = [8]byte{entry.mods, 0, entry.key}
 		used++
 	}
+	return used, nil
 }
