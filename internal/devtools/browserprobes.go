@@ -45,23 +45,21 @@ type BrowserProbesEvent struct {
 
 // BrowserProbesSession is a running probe server owned by this process.
 type BrowserProbesSession struct {
-	proc     *supervised
-	consumed chan struct{}
-	ready    BrowserProbesEvent
+	session *readySession[BrowserProbesEvent]
 }
 
 // URL is the private probe page URL, including its access token.
-func (s *BrowserProbesSession) URL() string { return s.ready.URL }
+func (s *BrowserProbesSession) URL() string { return s.session.readySnapshot().URL }
 
 // ReportFolder is the private directory reports are written to.
-func (s *BrowserProbesSession) ReportFolder() string { return s.ready.ReportFolder }
+func (s *BrowserProbesSession) ReportFolder() string { return s.session.readySnapshot().ReportFolder }
 
 // Probe is the probe the page opens with.
-func (s *BrowserProbesSession) Probe() string { return s.ready.Probe }
+func (s *BrowserProbesSession) Probe() string { return s.session.readySnapshot().Probe }
 
 // Stop closes the probe server and waits for the helper to exit.
 func (s *BrowserProbesSession) Stop(ctx context.Context) error {
-	return s.proc.Stop(ctx)
+	return s.session.Stop(ctx)
 }
 
 // StartBrowserProbes serves the bundled probe page for one probe and returns
@@ -94,61 +92,27 @@ func (c Config) StartBrowserProbes(ctx context.Context, req BrowserProbesRequest
 		"--source", source,
 		"--port", strconv.Itoa(port))
 	cmd.Dir = c.ToolRoot
-	proc, err := startSupervised(cmd)
+	base, err := startReadySession(ctx, cmd, readySessionSpec[BrowserProbesEvent]{
+		timeout:           browserProbesReadyTimeout,
+		exitedBeforeReady: "the browser probe server exited before reporting ready",
+		timeoutMessage:    "the browser probe server did not report ready in time",
+		parse:             parseBrowserProbesLine,
+		classify: func(event BrowserProbesEvent) (bool, error) {
+			switch event.Type {
+			case "ready":
+				return true, nil
+			case "failed", "error":
+				return false, errors.New(event.Message)
+			default:
+				return false, nil
+			}
+		},
+		onEvent: onEvent,
+	})
 	if err != nil {
 		return nil, err
 	}
-	session := &BrowserProbesSession{proc: proc, consumed: make(chan struct{})}
-	ready := make(chan BrowserProbesEvent, 1)
-	failed := make(chan error, 1)
-	go func() {
-		defer close(session.consumed)
-		for line := range proc.lines {
-			event, ok := parseBrowserProbesLine(line)
-			if !ok {
-				continue
-			}
-			switch event.Type {
-			case "ready":
-				select {
-				case ready <- event:
-				default:
-				}
-			case "failed", "error":
-				select {
-				case failed <- errors.New(event.Message):
-				default:
-				}
-			}
-			if onEvent != nil {
-				onEvent(event)
-			}
-		}
-	}()
-	timeout := time.NewTimer(browserProbesReadyTimeout)
-	defer timeout.Stop()
-	select {
-	case event := <-ready:
-		session.ready = event
-		return session, nil
-	case failure := <-failed:
-		return nil, c.abortBrowserProbes(session, failure)
-	case <-proc.done:
-		if proc.err == nil {
-			return nil, c.abortBrowserProbes(session, errors.New("the browser probe server exited before reporting ready"))
-		}
-		return nil, c.abortBrowserProbes(session, proc.exitError())
-	case <-ctx.Done():
-		return nil, c.abortBrowserProbes(session, ctx.Err())
-	case <-timeout.C:
-		return nil, c.abortBrowserProbes(session, errors.New("the browser probe server did not report ready in time"))
-	}
-}
-
-func (c Config) abortBrowserProbes(session *BrowserProbesSession, failure error) error {
-	_ = session.proc.Stop(context.Background())
-	<-session.consumed
-	return failure
+	return &BrowserProbesSession{session: base}, nil
 }
 
 // browserProbeSource returns the verified bundled probe pages unless the
@@ -200,11 +164,12 @@ func parseBrowserProbesLine(line string) (BrowserProbesEvent, bool) {
 		Probe        string `json:"probe"`
 		Message      string `json:"message"`
 	}
-	if err := decodeJSON([]byte(payload), &raw); err != nil || raw.Type == "" {
+	payloadBytes := []byte(payload)
+	if err := json.Unmarshal(payloadBytes, &raw); err != nil || raw.Type == "" {
 		return BrowserProbesEvent{}, false
 	}
 	return BrowserProbesEvent{
 		Type: raw.Type, URL: raw.URL, ReportFolder: raw.ReportFolder,
-		Probe: raw.Probe, Message: raw.Message, Raw: json.RawMessage(payload),
+		Probe: raw.Probe, Message: raw.Message, Raw: json.RawMessage(payloadBytes),
 	}, true
 }

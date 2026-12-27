@@ -182,40 +182,22 @@ func bundledWheelMatches(homebrewPython, python string) bool {
 
 // nupArchive validates an existing .nup file.
 func nupArchive(path string) (string, error) {
-	if path == "" || !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".nup") {
-		return "", errors.New("choose an existing .nup file")
-	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return "", errors.New("the selected .nup file is missing or unsafe")
-	}
-	return path, nil
+	return existingRegularWithExt(path, ".nup", "choose an existing .nup file", "the selected .nup file is missing or unsafe")
 }
 
 // nupOutputArchive validates a new .nup destination.
 func nupOutputArchive(path string) (string, error) {
-	if path == "" || !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".nup") {
-		return "", errors.New("choose a .nup destination")
-	}
-	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return "", errors.New("the NUP destination already exists")
-	}
-	if info, err := os.Lstat(filepath.Dir(path)); err != nil || !info.IsDir() {
-		return "", errors.New("the destination folder is missing")
-	}
-	return path, nil
+	return newOutputWithExt(path, ".nup", outputPathMessages{
+		choose:    "choose a .nup destination",
+		extension: "choose a .nup destination",
+		exists:    "the NUP destination already exists",
+		parent:    "the destination folder is missing",
+	})
 }
 
 // nupSourceFolder validates an extracted dump folder.
 func nupSourceFolder(path string) (string, error) {
-	if path == "" || !filepath.IsAbs(path) {
-		return "", errors.New("choose a dump folder")
-	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return "", errors.New("the selected dump folder is missing or unsafe")
-	}
-	return path, nil
+	return existingDirNoSymlink(path, "choose a dump folder", "the selected dump folder is missing or unsafe")
 }
 
 // nupExtractionFolder validates a new extraction folder.

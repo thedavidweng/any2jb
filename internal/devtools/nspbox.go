@@ -8,14 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
 // nspBoxScript is the staged portable adapter that builds forwarder packages.
 const nspBoxScript = "integrations/nsp-box/cli.py"
-
-var titleIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{16}$`)
 
 // NSPBoxRequest is one forwarder package build. Source is the decrypted dump
 // folder and Output the new .nsp file; neither is ever overwritten.
@@ -122,26 +119,19 @@ func (c Config) BuildNSP(ctx context.Context, req NSPBoxRequest, onEvent func(NS
 // validate mirrors the adapter's own input checks so a bad request fails
 // before a package folder is touched.
 func (r NSPBoxRequest) validate() error {
-	if r.Source == "" || !filepath.IsAbs(r.Source) {
-		return errors.New("choose a source folder")
+	if _, err := existingDirNoSymlink(r.Source, "choose a source folder", "the source folder is missing or unsafe"); err != nil {
+		return err
 	}
-	if info, err := os.Lstat(r.Source); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("the source folder is missing or unsafe")
-	}
-	if r.Output == "" || !filepath.IsAbs(r.Output) {
-		return errors.New("choose an .nsp destination")
-	}
-	if !strings.EqualFold(filepath.Ext(r.Output), ".nsp") {
-		return errors.New("choose an .nsp output filename")
-	}
-	if _, err := os.Lstat(r.Output); !errors.Is(err, os.ErrNotExist) {
-		return errors.New("the selected NSP already exists; choose another filename")
-	}
-	if info, err := os.Lstat(filepath.Dir(r.Output)); err != nil || !info.IsDir() {
-		return errors.New("the destination folder is missing")
+	if _, err := newOutputWithExt(r.Output, ".nsp", outputPathMessages{
+		choose:    "choose an .nsp destination",
+		extension: "choose an .nsp output filename",
+		exists:    "the selected NSP already exists; choose another filename",
+		parent:    "the destination folder is missing",
+	}); err != nil {
+		return err
 	}
 	if r.DLC {
-		if r.TitleID != "" && !titleIDPattern.MatchString(r.TitleID) {
+		if r.TitleID != "" && !validTitleID(r.TitleID) {
 			return errors.New("the DLC title ID must contain exactly 16 hexadecimal digits")
 		}
 		if r.BaseGame != "" {
@@ -171,6 +161,19 @@ func (r NSPBoxRequest) validate() error {
 	return nil
 }
 
+func validTitleID(id string) bool {
+	if len(id) != 16 {
+		return false
+	}
+	for index := 0; index < len(id); index++ {
+		char := id[index]
+		if !(char >= '0' && char <= '9' || char >= 'a' && char <= 'f' || char >= 'A' && char <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
 // parseNSPBoxEvent decodes one NDJSON event. Adapter tracebacks and other
 // non-JSON lines are ignored; the exit status covers them.
 func parseNSPBoxEvent(line string) (NSPBoxEvent, bool) {
@@ -185,7 +188,7 @@ func parseNSPBoxEvent(line string) (NSPBoxEvent, bool) {
 		Message string          `json:"message"`
 		Report  json.RawMessage `json:"report"`
 	}
-	if err := json.Unmarshal([]byte(line), &raw); err != nil || raw.Type == "" {
+	if err := decodeJSONString(line, &raw); err != nil || raw.Type == "" {
 		return NSPBoxEvent{}, false
 	}
 	return NSPBoxEvent{

@@ -9,7 +9,6 @@
 package devtools
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/thedavidweng/any2jb/internal/manifest"
@@ -64,26 +62,32 @@ func (e *PluginMissingError) Error() string {
 // Unwrap exposes the integrity error behind a missing plugin.
 func (e *PluginMissingError) Unwrap() error { return e.Cause }
 
-// decodeJSON decodes exactly one JSON value and rejects trailing data, so a
-// truncated or concatenated frame never passes as a valid one.
-func decodeJSON(data []byte, target any) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	if err := decoder.Decode(target); err != nil {
+func decodeJSONString(data string, target any) error {
+	if err := json.Unmarshal([]byte(data), target); err != nil {
+		decoder := json.NewDecoder(strings.NewReader(data))
+		if decodeErr := decoder.Decode(target); decodeErr != nil {
+			return decodeErr
+		}
+		if decodeErr := decoder.Decode(new(any)); !errors.Is(decodeErr, io.EOF) {
+			return errors.New("trailing JSON data")
+		}
 		return err
-	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return errors.New("trailing JSON data")
 	}
 	return nil
 }
 
 // decodeLastJSON decodes the last non-empty line of captured output.
 func decodeLastJSON(output string, target any) error {
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	for index := len(lines) - 1; index >= 0; index-- {
-		if line := strings.TrimSpace(lines[index]); line != "" {
-			return decodeJSON([]byte(line), target)
+	output = strings.TrimSpace(output)
+	for end := len(output); end > 0; {
+		start := strings.LastIndexByte(output[:end], '\n') + 1
+		if line := strings.TrimSpace(output[start:end]); line != "" {
+			return decodeJSONString(line, target)
 		}
+		if start == 0 {
+			break
+		}
+		end = start - 1
 	}
 	return errors.New("no JSON output")
 }
@@ -169,7 +173,50 @@ func (c Config) nxconvert() (string, error) {
 	return binary, nil
 }
 
-var pythonModuleName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
+func existingRegularWithExt(path, extension, chooseMessage, unsafeMessage string) (string, error) {
+	if path == "" || !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), extension) {
+		return "", errors.New(chooseMessage)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New(unsafeMessage)
+	}
+	return path, nil
+}
+
+type outputPathMessages struct {
+	choose    string
+	extension string
+	exists    string
+	parent    string
+}
+
+func newOutputWithExt(path, extension string, messages outputPathMessages) (string, error) {
+	if path == "" || !filepath.IsAbs(path) {
+		return "", errors.New(messages.choose)
+	}
+	if !strings.EqualFold(filepath.Ext(path), extension) {
+		return "", errors.New(messages.extension)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return "", errors.New(messages.exists)
+	}
+	if info, err := os.Lstat(filepath.Dir(path)); err != nil || !info.IsDir() {
+		return "", errors.New(messages.parent)
+	}
+	return path, nil
+}
+
+func existingDirNoSymlink(path, chooseMessage, unsafeMessage string) (string, error) {
+	if path == "" || !filepath.IsAbs(path) {
+		return "", errors.New(chooseMessage)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New(unsafeMessage)
+	}
+	return path, nil
+}
 
 // ResolvePython returns the interpreter a utility runs under: the staged
 // portable runtime when it exists and is executable, otherwise the host
@@ -233,18 +280,92 @@ func PythonEnv(homebrewPython, python string, extra ...string) []string {
 // RequireImports fails unless every module imports on python with env, naming
 // how to install the ones that do not.
 func RequireImports(python string, env []string, modules ...string) error {
-	for _, name := range modules {
-		if !pythonModuleName.MatchString(name) {
+	for index, name := range modules {
+		if !validPythonModuleName(name) {
+			if index > 0 {
+				if err := RequireImports(python, env, modules[:index]...); err != nil {
+					return err
+				}
+			}
 			return fmt.Errorf("invalid Python module name %q", name)
 		}
-		cmd := exec.Command(python, "-B", "-c", "import "+name)
+	}
+	if len(modules) == 0 {
+		return nil
+	}
+	if len(modules) == 1 {
+		cmd := exec.Command(python, "-B", "-c", "import "+modules[0])
 		cmd.Env = env
 		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("%s is missing the %s module: %s", filepath.Base(python), name, pythonHint(name))
+			return missingPythonImport(python, modules[0])
+		}
+		return nil
+	}
+	args := make([]string, 0, len(modules)+3)
+	args = append(args, "-B", "-c", batchedImportCheck)
+	args = append(args, modules...)
+	cmd := exec.Command(python, args...)
+	cmd.Env = env
+	failureOutput := &tail{limit: 4096}
+	cmd.Stdout = failureOutput
+	cmd.Stderr = io.Discard
+	if err := cmd.Run(); err == nil {
+		return nil
+	}
+	return missingPythonImport(python, firstMissingImport([]byte(failureOutput.String()), modules))
+}
+
+const batchedImportCheck = `import sys
+
+for name in sys.argv[1:]:
+    try:
+        __import__(name)
+    except BaseException:
+        print(name)
+        raise SystemExit(1)
+`
+
+func firstMissingImport(output []byte, modules []string) string {
+	missing := modules[0]
+	text := strings.TrimSpace(string(output))
+	if text == "" {
+		return missing
+	}
+	line := text
+	if index := strings.LastIndexByte(text, '\n'); index >= 0 {
+		line = text[index+1:]
+	}
+	for _, name := range modules {
+		if line == name {
+			return name
 		}
 	}
-	return nil
+	return missing
+}
+
+func missingPythonImport(python, name string) error {
+	return fmt.Errorf("%s is missing the %s module: %s", filepath.Base(python), name, pythonHint(name))
+}
+
+func validPythonModuleName(name string) bool {
+	if name == "" || !pythonModuleStart(name[0]) {
+		return false
+	}
+	for index := 1; index < len(name); index++ {
+		if !pythonModuleChar(name[index]) {
+			return false
+		}
+	}
+	return true
+}
+
+func pythonModuleStart(char byte) bool {
+	return char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char == '_'
+}
+
+func pythonModuleChar(char byte) bool {
+	return pythonModuleStart(char) || char >= '0' && char <= '9' || char == '.'
 }
 
 func pythonHint(module string) string {
