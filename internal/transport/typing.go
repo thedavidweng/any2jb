@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/thedavidweng/any2jb/internal/engine"
@@ -60,14 +59,18 @@ func (d *Darwin) send(ctx context.Context, run session.Run, action session.Input
 		return err
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		err = errors.Join(err, k.Close(cleanup))
+		err = errors.Join(err, closeWithTimeout(k.p))
 	}()
+	launchSteps := [...]ConsoleStep{LoadCommand, RunCommand, RemoveCommand, StartCommand}
+	var launchWaits [3]int
+	if action == session.Launch {
+		_, timing := d.settings()
+		launchWaits = [...]int{timing.LoadMS, timing.RunMS, timing.RemoveMS}
+	}
 	for i, text := range commands {
 		step := SaveCommand
 		if action == session.Launch {
-			step = []ConsoleStep{LoadCommand, RunCommand, RemoveCommand, StartCommand}[i]
+			step = launchSteps[i]
 		}
 		if err := d.options.Confirm(ctx, run, step); err != nil {
 			return err
@@ -91,9 +94,7 @@ func (d *Darwin) send(ctx context.Context, run session.Run, action session.Input
 			return err
 		}
 		if action == session.Launch && i < 3 {
-			_, timing := d.settings()
-			wait := []int{timing.LoadMS, timing.RunMS, timing.RemoveMS}[i]
-			if err := sleep(ctx, wait); err != nil {
+			if err := sleep(ctx, launchWaits[i]); err != nil {
 				return err
 			}
 		}
@@ -137,9 +138,7 @@ func (d *Darwin) bootstrap(ctx context.Context, run session.Run, report session.
 		return err
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		err = errors.Join(err, k.Close(cleanup))
+		err = errors.Join(err, closeWithTimeout(k.p))
 	}()
 	report(session.Progress{Total: len(plan), SideEffect: true})
 	started, sent := time.Now(), 0
@@ -171,30 +170,54 @@ func bootstrapPlan(text string) ([][][8]byte, int, error) {
 	if text == "" {
 		return nil, 0, errors.New("bootstrap is empty")
 	}
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	lines := strings.SplitAfter(text, "\n")
-	if lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	plan, total, inherited := make([][][8]byte, 0, len(lines)), 0, 0
-	for _, line := range lines {
-		desired := len(line) - len(strings.TrimLeft(line, " "))
-		var strokes [][8]byte
+	plan, total, inherited := make([][][8]byte, 0, len(text)/64+1), 0, 0
+	for start := 0; start < len(text); {
+		desired := 0
+		for start+desired < len(text) && text[start+desired] == ' ' {
+			desired++
+		}
+		bodyStart := start + desired
+		lineEnd := bodyStart
+		for lineEnd < len(text) {
+			if text[lineEnd] == '\n' {
+				lineEnd++
+				break
+			}
+			if text[lineEnd] == '\r' && lineEnd+1 < len(text) && text[lineEnd+1] == '\n' {
+				lineEnd += 2
+				break
+			}
+			lineEnd++
+		}
+		correction := inherited - desired
+		if correction < 0 {
+			correction = -correction
+		}
+		strokes := make([][8]byte, correction+lineEnd-bodyStart)
+		used := 0
 		for inherited > desired {
-			strokes = append(strokes, [8]byte{0, 0, 42})
+			strokes[used] = [8]byte{0, 0, 42}
+			used++
 			inherited--
 		}
 		for inherited < desired {
-			strokes = append(strokes, [8]byte{0, 0, 44})
+			strokes[used] = [8]byte{0, 0, 44}
+			used++
 			inherited++
 		}
-		body, err := encodeText(line[desired:])
+		encoded, err := encodeIntoNormalized(strokes[used:], text[bodyStart:lineEnd])
 		if err != nil {
 			return nil, 0, err
 		}
-		strokes = append(strokes, body...)
-		total += len(strokes)
+		used += encoded
+		if used == 0 {
+			strokes = nil
+		} else {
+			strokes = strokes[:used]
+		}
+		total += used
 		plan = append(plan, strokes)
+		start = lineEnd
 	}
 	return plan, total, nil
 }
@@ -249,52 +272,100 @@ func (d *Darwin) stroke(ctx context.Context, k *Keyboard, report [8]byte) error 
 	return nil
 }
 
+type hidKeyEntry struct {
+	key, mods byte
+}
+
+var asciiHID = func() (table [128]hidKeyEntry) {
+	for c := byte('a'); c <= 'z'; c++ {
+		table[c] = hidKeyEntry{c - 'a' + 4, 2}
+	}
+	for c := byte('A'); c <= 'Z'; c++ {
+		table[c] = hidKeyEntry{c - 'A' + 4, 0}
+	}
+	for c := byte('1'); c <= '9'; c++ {
+		table[c] = hidKeyEntry{c - '1' + 30, 0}
+	}
+	table['0'] = hidKeyEntry{39, 0}
+	for i, c := range "!@#$%^&*()" {
+		key := byte(30 + i)
+		if i == 9 {
+			key = 39
+		}
+		table[byte(c)] = hidKeyEntry{key, 2}
+	}
+	keys := [...]byte{45, 46, 47, 48, 49, 51, 52, 53, 54, 55, 56}
+	for i, c := range "-=[]\\;'`,./" {
+		table[byte(c)] = hidKeyEntry{keys[i], 0}
+	}
+	for i, c := range "_+{}|:\"~<>?" {
+		table[byte(c)] = hidKeyEntry{keys[i], 2}
+	}
+	table[' '] = hidKeyEntry{44, 0}
+	table['\t'] = hidKeyEntry{43, 0}
+	table['\n'] = hidKeyEntry{40, 0}
+	return table
+}()
+
+func encodeASCIIByte(c byte) (hidKeyEntry, bool) {
+	if c >= 128 {
+		return hidKeyEntry{}, false
+	}
+	entry := asciiHID[c]
+	return entry, entry.key != 0
+}
+
 // US keyboard mapping from sender.c encode, including SmileBASIC's inverted
 // letter case. CRLF is one Enter; a bare CR is unsupported upstream.
 func encodeText(text string) ([][8]byte, error) {
-	var reports [][8]byte
+	if text == "" {
+		return nil, nil
+	}
+	reports := make([][8]byte, len(text))
+	used, err := encodeInto(reports, text)
+	if err != nil {
+		return nil, err
+	}
+	return reports[:used], nil
+}
+
+func encodeInto(reports [][8]byte, text string) (int, error) {
+	used := 0
 	for i := 0; i < len(text); i++ {
 		c := text[i]
-		if c == '\r' && i+1 < len(text) && text[i+1] == '\n' {
-			continue
-		}
-		var key, mods byte
-		switch {
-		case c >= 'a' && c <= 'z':
-			key = c - 'a' + 4
-			mods = 2
-		case c >= 'A' && c <= 'Z':
-			key = c - 'A' + 4
-		case c >= '1' && c <= '9':
-			key = c - '1' + 30
-		case c == '0':
-			key = 39
-		default:
-			if pos := strings.IndexByte("!@#$%^&*()", c); pos >= 0 {
-				key = byte(30 + pos)
-				if pos == 9 {
-					key = 39
-				}
-				mods = 2
-			} else if pos := strings.IndexByte("-=[]\\;'`,./", c); pos >= 0 {
-				key = []byte{45, 46, 47, 48, 49, 51, 52, 53, 54, 55, 56}[pos]
-			} else if pos := strings.IndexByte("_+{}|:\"~<>?", c); pos >= 0 {
-				key = []byte{45, 46, 47, 48, 49, 51, 52, 53, 54, 55, 56}[pos]
-				mods = 2
-			} else {
-				switch c {
-				case ' ':
-					key = 44
-				case '\t':
-					key = 43
-				case '\n':
-					key = 40
-				default:
-					return nil, errors.New("text requires printable US ASCII, tabs or line breaks")
-				}
+		if c == '\r' {
+			if i+1 < len(text) && text[i+1] == '\n' {
+				continue
 			}
+			return 0, errors.New("text requires printable US ASCII, tabs or line breaks")
 		}
-		reports = append(reports, [8]byte{mods, 0, key})
+		entry, ok := encodeASCIIByte(c)
+		if !ok {
+			return 0, errors.New("text requires printable US ASCII, tabs or line breaks")
+		}
+		reports[used] = [8]byte{entry.mods, 0, entry.key}
+		used++
 	}
-	return reports, nil
+	return used, nil
+}
+
+func encodeIntoNormalized(reports [][8]byte, text string) (int, error) {
+	used := 0
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c == '\r' {
+			if i+1 < len(text) && text[i+1] == '\n' ||
+				i+2 < len(text) && text[i+1] == '\r' && text[i+2] == '\n' {
+				continue
+			}
+			return 0, errors.New("text requires printable US ASCII, tabs or line breaks")
+		}
+		entry, ok := encodeASCIIByte(c)
+		if !ok {
+			return 0, errors.New("text requires printable US ASCII, tabs or line breaks")
+		}
+		reports[used] = [8]byte{entry.mods, 0, entry.key}
+		used++
+	}
+	return used, nil
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/thedavidweng/any2jb/internal/diagnostics"
@@ -14,8 +15,16 @@ import (
 	"github.com/thedavidweng/any2jb/internal/session"
 )
 
+type usbAuditEvent struct {
+	Status  string `json:"status"`
+	Message string `json:"message"`
+}
+
 type usbAudit struct {
 	file                      *os.File
+	encoder                   *json.Encoder
+	payload                   usbAuditEvent
+	mu                        sync.Mutex
 	support, workspace, runID string
 }
 
@@ -71,7 +80,7 @@ func (d *Darwin) audit(run session.Run, workspace string) (*usbAudit, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &usbAudit{file: file, support: support, workspace: workspace, runID: run.ID}, nil
+	return &usbAudit{file: file, encoder: json.NewEncoder(file), support: support, workspace: workspace, runID: run.ID}, nil
 }
 
 // Callers provide only fixed statuses, validated controller names, counters and
@@ -80,10 +89,14 @@ func (a *usbAudit) event(status, message string) error {
 	if a == nil {
 		return nil
 	}
-	return json.NewEncoder(a.file).Encode(struct {
-		Status  string `json:"status"`
-		Message string `json:"message"`
-	}{status, message})
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.encoder == nil {
+		a.encoder = json.NewEncoder(a.file)
+	}
+	a.payload.Status = status
+	a.payload.Message = message
+	return a.encoder.Encode(&a.payload)
 }
 
 func (p *helperProcess) auditLine(current, total int, remaining time.Duration) error {
@@ -94,7 +107,10 @@ func (a *usbAudit) close() error {
 	if a == nil {
 		return nil
 	}
-	return errors.Join(a.file.Close(), (diagnostics.Store{Support: a.support}).Capture(a.workspace, a.runID))
+	a.mu.Lock()
+	closeErr := a.file.Close()
+	a.mu.Unlock()
+	return errors.Join(closeErr, (diagnostics.Store{Support: a.support}).Capture(a.workspace, a.runID))
 }
 
 func (d *Darwin) releaseWorkspace(run session.Run) error {

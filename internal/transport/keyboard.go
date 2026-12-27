@@ -3,8 +3,8 @@ package transport
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/thedavidweng/any2jb/internal/session"
 )
@@ -24,9 +24,7 @@ func (d *Darwin) openKeyboard(ctx context.Context, run session.Run, report sessi
 	}
 	line, err := p.next(ctx)
 	if err != nil || line != "MAC2JB_KEYBOARD_READY" {
-		cleanup, cancel := context.WithTimeout(context.Background(), 3e9)
-		defer cancel()
-		return nil, errors.Join(errors.New("USB keyboard did not enumerate"), err, p.close(cleanup))
+		return nil, errors.Join(errors.New("USB keyboard did not enumerate"), err, closeWithTimeout(p))
 	}
 	close(p.owned)
 	controller, _ := d.settings()
@@ -34,9 +32,7 @@ func (d *Darwin) openKeyboard(ctx context.Context, run session.Run, report sessi
 	d.enumerated = controller
 	d.mu.Unlock()
 	if err := p.audit.event("enumeration_ready", "controller="+controller); err != nil {
-		cleanup, cancel := context.WithTimeout(context.Background(), 3e9)
-		defer cancel()
-		return nil, errors.Join(err, p.close(cleanup))
+		return nil, errors.Join(err, closeWithTimeout(p))
 	}
 	report(session.Progress{KeyboardController: controller, Processes: []session.Process{{PID: p.cmd.Process.Pid, Name: "keyboard"}}})
 	return &Keyboard{p}, nil
@@ -74,8 +70,13 @@ func (p *helperProcess) ack(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if line != "MAC2JB_KEYBOARD_SENT "+strconv.Itoa(p.count+1) {
-		return fmt.Errorf("invalid keyboard acknowledgement")
+	number, ok := strings.CutPrefix(line, "MAC2JB_KEYBOARD_SENT ")
+	if !ok {
+		return errors.New("invalid keyboard acknowledgement")
+	}
+	count, err := strconv.Atoi(number)
+	if err != nil || count != p.count+1 || len(number) != decimalDigits(count) {
+		return errors.New("invalid keyboard acknowledgement")
 	}
 	p.inflight = false
 	p.count++
@@ -83,6 +84,15 @@ func (p *helperProcess) ack(ctx context.Context) error {
 		return p.audit.event("reports_delivered", "count="+strconv.Itoa(p.count))
 	}
 	return nil
+}
+
+func decimalDigits(n int) int {
+	digits := 1
+	for n >= 10 {
+		n /= 10
+		digits++
+	}
+	return digits
 }
 
 func (k *Keyboard) Send(ctx context.Context, report [8]byte) error {
@@ -95,9 +105,7 @@ func (k *Keyboard) Send(ctx context.Context, report [8]byte) error {
 	err := p.write(ctx, report)
 	p.mu.Unlock()
 	if err != nil {
-		cleanup, cancel := context.WithTimeout(context.Background(), 3e9)
-		defer cancel()
-		return errors.Join(err, p.close(cleanup))
+		return errors.Join(err, closeWithTimeout(p))
 	}
 	return nil
 }
