@@ -561,7 +561,7 @@ func TestFooterReasonUsesTheFreeWidth(t *testing.T) {
 	if !ok {
 		t.Fatal("the disabled Continue has no reason")
 	}
-	line, _ := tt.Access(locales.AppDescriptionShort())
+	line, _ := tt.Access(locales.FlowTools())
 	if hint.Bounds.H > 1.5*line.Bounds.H {
 		t.Fatalf("the footer reason wraps in %v", hint.Bounds)
 	}

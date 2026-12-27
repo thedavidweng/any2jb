@@ -813,7 +813,7 @@
   "hbStremioQuality": "Qualidade da transmissão do Stremio (opcional)",
   "hbStremioAddons": "URLs dos manifestos de extras do Stremio (separados por vírgulas, opcional)",
   "utilTitle": "Utilitários",
-  "utilIntro": "Utilitários autónomos complementares para Artemis HTTP e Seedsow FS, NXFormat, NSP-Box, arquivos NUP, DNSwitch e testes de capacidades de navegadores locais. Instale primeiro o plugin correspondente em Plugins.",
+  "utilIntro": "Instale primeiro o plugin correspondente em Plugins.",
   "utilTab": "Ferramenta",
   "utilTabArtemis": "Artemis e Seedsow FS",
   "utilTabNXFormat": "NXFormat",

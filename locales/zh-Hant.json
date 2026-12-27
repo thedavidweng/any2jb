@@ -813,7 +813,7 @@
   "hbStremioQuality": "Stremio 串流畫質偏好（選填）",
   "hbStremioAddons": "Stremio 外掛程式資訊清單 URL（逗號分隔，選填）",
   "utilTitle": "實用工具",
-  "utilIntro": "適用於 Artemis HTTP 與 Seedsow 檔案系統、NXFormat、NSP-Box、NUP 封存檔、DNSwitch 及本機瀏覽器功能探測的獨立工具集。使用前請先於「插件」中安裝對應插件。",
+  "utilIntro": "使用前請先於「插件」中安裝對應插件。",
   "utilTab": "工具分類",
   "utilTabArtemis": "Artemis 與 Seedsow FS",
   "utilTabNXFormat": "NXFormat 轉換",

@@ -813,7 +813,7 @@
   "hbStremioQuality": "Jakość strumienia Stremio (opcjonalnie)",
   "hbStremioAddons": "Adresy URL manifestów dodatków Stremio (rozdzielane przecinkami, opcjonalnie)",
   "utilTitle": "Narzędzia",
-  "utilIntro": "Samodzielne narzędzia towarzyszące dla Artemis HTTP i Seedsow FS, NXFormat, NSP-Box, archiwów NUP, DNSwitch oraz lokalnych testów możliwości przeglądarki. Najpierw zainstaluj odpowiednią wtyczkę w sekcji Wtyczki.",
+  "utilIntro": "Najpierw zainstaluj odpowiednią wtyczkę w sekcji Wtyczki.",
   "utilTab": "Narzędzie",
   "utilTabArtemis": "Artemis i Seedsow FS",
   "utilTabNXFormat": "NXFormat",

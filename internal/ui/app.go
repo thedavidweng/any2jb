@@ -135,10 +135,8 @@ func (a *app) view(c *ui.Context) {
 	applyTheme(c)
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Padding(12, 20).Background(cardFill(c)).Children(func() {
-			ui.Column(c).Gap(1).Grow(1).Children(func() {
-				ui.Text(c, locales.AppName()).FontSize(c.Theme().Rem(1.35)).Bold()
-				muted(c, locales.AppDescriptionShort()).FontSize(c.Theme().Rem(0.85)).SingleLine()
-			})
+			ui.Text(c, locales.AppName()).FontSize(c.Theme().Rem(1.35)).Bold()
+			grow(c)
 			ui.PopoverMenuButton(c.Key("language-select"), a.languageButtonLabel(), func(m *ui.Menu) {
 				if m.Item(locales.LanguageSystem()).Radio(a.Preferences.Language == "").Chosen() {
 					a.setLanguage("")

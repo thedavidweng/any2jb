@@ -813,7 +813,7 @@
   "hbStremioQuality": "คุณภาพสตรีมของ Stremio (ระบุหรือไม่ก็ได้)",
   "hbStremioAddons": "URL เมนิเฟสต์ส่วนเสริม Stremio (คั่นด้วยจุลภาค, ระบุหรือไม่ก็ได้)",
   "utilTitle": "ยูทิลิตี้",
-  "utilIntro": "ยูทิลิตี้เสริมแบบสแตนด์อโลนสำหรับ Artemis HTTP และ Seedsow FS, NXFormat, NSP-Box, คลังไฟล์ NUP, DNSwitch และการตรวจสอบความสามารถของเบราว์เซอร์ในเครื่อง กรุณาติดตั้งปลั๊กอินที่เกี่ยวข้องก่อนในหน้า ปลั๊กอิน",
+  "utilIntro": "กรุณาติดตั้งปลั๊กอินที่เกี่ยวข้องก่อนในหน้า ปลั๊กอิน",
   "utilTab": "เครื่องมือ",
   "utilTabArtemis": "Artemis และ Seedsow FS",
   "utilTabNXFormat": "NXFormat",

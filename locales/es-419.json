@@ -813,7 +813,7 @@
   "hbStremioQuality": "Calidad de transmisión de Stremio (opcional)",
   "hbStremioAddons": "URLs de manifiesto de addons de Stremio (separadas por comas, opcional)",
   "utilTitle": "Utilidades",
-  "utilIntro": "Utilidades complementarias independientes para Artemis HTTP y Seedsow FS, NXFormat, NSP-Box, archivos NUP, DNSwitch y sondeos de capacidades del navegador local. Instala primero el complemento correspondiente en Complementos.",
+  "utilIntro": "Instala primero el complemento correspondiente en Complementos.",
   "utilTab": "Herramienta",
   "utilTabArtemis": "Artemis y Seedsow FS",
   "utilTabNXFormat": "NXFormat",
