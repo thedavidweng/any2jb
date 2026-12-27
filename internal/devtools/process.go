@@ -147,6 +147,12 @@ func startReadySession[T any](ctx context.Context, cmd *exec.Cmd, spec readySess
 	case failure := <-failed:
 		return nil, session.abort(failure)
 	case <-proc.done:
+		<-session.consumed
+		select {
+		case failure := <-failed:
+			return nil, session.abort(failure)
+		default:
+		}
 		if proc.err == nil {
 			return nil, session.abort(errors.New(spec.exitedBeforeReady))
 		}

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTailWriteStaysBounded(t *testing.T) {
@@ -258,5 +259,57 @@ func TestFirstMissingImportParsesOutput(t *testing.T) {
 	}
 	if name := firstMissingImport([]byte("interpreter failed"), modules); name != "sys" {
 		t.Fatalf("fallback missing import = %q", name)
+	}
+}
+
+func TestReadySessionConsumesExitingProcessFailure(t *testing.T) {
+	parseStarted := make(chan struct{})
+	releaseParse := make(chan struct{})
+	released := false
+	defer func() {
+		if !released {
+			close(releaseParse)
+		}
+	}()
+	cmd := exec.Command("/bin/sh", "-c", "printf 'failure\\n'; exit 1")
+	result := make(chan error, 1)
+	go func() {
+		_, err := startReadySession(context.Background(), cmd, readySessionSpec[string]{
+			timeout:           time.Minute,
+			exitedBeforeReady: "exited before ready",
+			timeoutMessage:    "ready timeout",
+			parse: func(line string) (string, bool) {
+				if line != "failure" {
+					return "", false
+				}
+				close(parseStarted)
+				<-releaseParse
+				return line, true
+			},
+			classify: func(string) (bool, error) {
+				return false, fmt.Errorf("reported failure")
+			},
+		})
+		result <- err
+	}()
+	select {
+	case <-parseStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("parser did not receive the final failure frame")
+	}
+	select {
+	case err := <-result:
+		t.Fatalf("returned before consuming the final failure frame: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(releaseParse)
+	released = true
+	select {
+	case err := <-result:
+		if err == nil || err.Error() != "reported failure" {
+			t.Fatalf("error = %v, want reported failure", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ready session did not finish")
 	}
 }
