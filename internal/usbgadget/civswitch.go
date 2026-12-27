@@ -3,8 +3,8 @@ package usbgadget
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
+	"strconv"
 )
 
 const (
@@ -30,49 +30,56 @@ type CivSwitchPayload struct {
 	EstimatedMS int64
 }
 
-// CivKeyForASCII matches civswitch-hid.c key_for_ascii identically.
-func CivKeyForASCII(c byte) (modifier, key uint8, ok bool) {
-	if c >= 'a' && c <= 'z' {
-		return 0, 4 + c - 'a', true
+type civKeyEntry struct {
+	modifier uint8
+	key      uint8
+	ok       bool
+}
+
+var civASCIIKeys = buildCivASCIIKeys()
+
+func buildCivASCIIKeys() [128]civKeyEntry {
+	var keys [128]civKeyEntry
+	for c := byte('a'); c <= 'z'; c++ {
+		keys[c] = civKeyEntry{modifier: 0, key: 4 + c - 'a', ok: true}
 	}
-	if c >= 'A' && c <= 'Z' {
-		return 2, 4 + c - 'A', true
+	for c := byte('A'); c <= 'Z'; c++ {
+		keys[c] = civKeyEntry{modifier: 2, key: 4 + c - 'A', ok: true}
 	}
-	if c >= '1' && c <= '9' {
-		return 0, 30 + c - '1', true
+	for c := byte('1'); c <= '9'; c++ {
+		keys[c] = civKeyEntry{modifier: 0, key: 30 + c - '1', ok: true}
 	}
-	if c == '0' {
-		return 0, 39, true
-	}
-	if c == ' ' {
-		return 0, 44, true
-	}
-	if c == '\t' {
-		return 0, 43, true
-	}
+	keys['0'] = civKeyEntry{modifier: 0, key: 39, ok: true}
+	keys[' '] = civKeyEntry{modifier: 0, key: 44, ok: true}
+	keys['\t'] = civKeyEntry{modifier: 0, key: 43, ok: true}
+
 	const (
 		plain   = "-=[]\\;',./`"
 		shifted = "_+{}|:\"<>?~"
 	)
 	punctKeys := [...]uint8{45, 46, 47, 48, 49, 51, 52, 54, 55, 56, 53}
 	for i := 0; i < len(punctKeys); i++ {
-		if c == plain[i] {
-			return 0, punctKeys[i], true
-		}
-		if c == shifted[i] {
-			return 2, punctKeys[i], true
-		}
+		keys[plain[i]] = civKeyEntry{modifier: 0, key: punctKeys[i], ok: true}
+		keys[shifted[i]] = civKeyEntry{modifier: 2, key: punctKeys[i], ok: true}
 	}
 	const shiftDigits = "!@#$%^&*()"
 	for i := 0; i < len(shiftDigits); i++ {
-		if c == shiftDigits[i] {
-			if i == 9 {
-				return 2, 39, true
-			}
-			return 2, uint8(30 + i), true
+		key := uint8(30 + i)
+		if i == 9 {
+			key = 39
 		}
+		keys[shiftDigits[i]] = civKeyEntry{modifier: 2, key: key, ok: true}
 	}
-	return 0, 0, false
+	return keys
+}
+
+// CivKeyForASCII matches civswitch-hid.c key_for_ascii identically.
+func CivKeyForASCII(c byte) (modifier, key uint8, ok bool) {
+	if c >= 128 {
+		return 0, 0, false
+	}
+	entry := civASCIIKeys[c]
+	return entry.modifier, entry.key, entry.ok
 }
 
 // ParseCivSwitchPayload implements the exact bounds, ASCII check, and duration
@@ -86,52 +93,88 @@ func ParseCivSwitchPayload(path string) (*CivSwitchPayload, error) {
 	if err != nil || int64(len(data)) != info.Size() {
 		return nil, errors.New("CivSwitch chat payload is invalid or unreadable")
 	}
-	p := &CivSwitchPayload{}
+	p := &CivSwitchPayload{
+		EstimatedMS: civPreambleA * (civAPressMS + civPreambleGap),
+	}
 	start := 0
-	for index := 0; index <= len(data); index++ {
-		if index < len(data) && data[index] != '\n' {
-			continue
+	lineLen := 0
+	var previous uint8
+	finishLine := func(end int, hasNext bool) error {
+		if lineLen == 0 || lineLen > MaxCivSwitchLineBytes || len(p.Lines) == MaxCivSwitchPayloadLines {
+			return errors.New("CivSwitch chat payload is invalid or unreadable")
 		}
-		end := index
-		if end > start && data[end-1] == '\r' {
-			end--
+		p.Lines = append(p.Lines, string(data[start:end]))
+		p.Characters += lineLen
+		p.EstimatedMS += civKeyHoldMS + civEscToAWaitMS + civAPressMS + civPostAWaitMS +
+			2*civEnterHoldMS + civEnterGapMS
+		if hasNext {
+			p.EstimatedMS += civPreAWaitMS + civAPressMS + civPostAWaitMS
 		}
-		if end == start && index == len(data) && start == len(data) {
-			break
-		}
-		if end == start || end-start > MaxCivSwitchLineBytes || len(p.Lines) == MaxCivSwitchPayloadLines {
-			return nil, errors.New("CivSwitch chat payload is invalid or unreadable")
-		}
-		for j := start; j < end; j++ {
-			if _, _, ok := CivKeyForASCII(data[j]); !ok {
+		lineLen = 0
+		previous = 0
+		return nil
+	}
+	pendingCR := false
+	for index := 0; index < len(data); index++ {
+		c := data[index]
+		if pendingCR {
+			if c != '\n' {
 				return nil, errors.New("CivSwitch chat payload is invalid or unreadable")
 			}
+			pendingCR = false
+			if err := finishLine(index-1, index+1 < len(data)); err != nil {
+				return nil, err
+			}
+			start = index + 1
+			continue
 		}
-		line := string(data[start:end])
-		p.Lines = append(p.Lines, line)
-		p.Characters += len(line)
-		start = index + 1
+		if c == '\n' {
+			if err := finishLine(index, index+1 < len(data)); err != nil {
+				return nil, err
+			}
+			start = index + 1
+			continue
+		}
+		if c == '\r' {
+			pendingCR = true
+			continue
+		}
+		_, key, ok := CivKeyForASCII(c)
+		if !ok {
+			return nil, errors.New("CivSwitch chat payload is invalid or unreadable")
+		}
+		if lineLen > 0 && key == previous {
+			p.EstimatedMS += civKeyGapMS
+		}
+		previous = key
+		lineLen++
+		p.EstimatedMS += civKeyHoldMS
+	}
+	if pendingCR {
+		if err := finishLine(len(data)-1, false); err != nil {
+			return nil, err
+		}
+	} else if start < len(data) {
+		if err := finishLine(len(data), false); err != nil {
+			return nil, err
+		}
 	}
 	if len(p.Lines) == 0 {
 		return nil, errors.New("CivSwitch chat payload is invalid or unreadable")
 	}
-	p.EstimatedMS = civPreambleA * (civAPressMS + civPreambleGap)
-	for i, row := range p.Lines {
-		p.EstimatedMS += int64(civKeyHoldMS + civEscToAWaitMS + civAPressMS + civPostAWaitMS +
-			len(row)*civKeyHoldMS + 2*civEnterHoldMS + civEnterGapMS)
-		var previous uint8
-		for j := 0; j < len(row); j++ {
-			_, key, _ := CivKeyForASCII(row[j])
-			if j > 0 && key == previous {
-				p.EstimatedMS += civKeyGapMS
-			}
-			previous = key
-		}
-		if i+1 < len(p.Lines) {
-			p.EstimatedMS += civPreAWaitMS + civAPressMS + civPostAWaitMS
-		}
-	}
 	return p, nil
+}
+
+func appendCivSwitchLineFrame(dst []byte, eventType string, line, total, completed int) []byte {
+	dst = append(dst, "MAC2JB_CIVSWITCH {\"type\":\""...)
+	dst = append(dst, eventType...)
+	dst = append(dst, "\",\"line\":"...)
+	dst = strconv.AppendInt(dst, int64(line), 10)
+	dst = append(dst, ",\"total\":"...)
+	dst = strconv.AppendInt(dst, int64(total), 10)
+	dst = append(dst, ",\"completed\":"...)
+	dst = strconv.AppendInt(dst, int64(completed), 10)
+	return append(dst, '}')
 }
 
 // RunCivSwitchMacro drives the exact composite gamepad (iface 0) + keyboard
@@ -198,8 +241,9 @@ func RunCivSwitchMacro(
 		}
 	}
 	total := len(payload.Lines)
+	var frame [128]byte
 	for i, line := range payload.Lines {
-		emit(fmt.Sprintf(`MAC2JB_CIVSWITCH {"type":"line-start","line":%d,"total":%d,"completed":%d}`, i+1, total, i))
+		emit(string(appendCivSwitchLineFrame(frame[:0], "line-start", i+1, total, i)))
 		if !keyPress(0, 41, civKeyHoldMS) || !waitNeutral(civEscToAWaitMS) ||
 			!aPress() || !waitNeutral(civPostAWaitMS) {
 			return false, ctx.Err() != nil
@@ -222,7 +266,7 @@ func RunCivSwitchMacro(
 			!keyPress(0, 40, civEnterHoldMS) {
 			return false, ctx.Err() != nil
 		}
-		emit(fmt.Sprintf(`MAC2JB_CIVSWITCH {"type":"line-complete","line":%d,"total":%d,"completed":%d}`, i+1, total, i+1))
+		emit(string(appendCivSwitchLineFrame(frame[:0], "line-complete", i+1, total, i+1)))
 		if i+1 < total {
 			if !waitNeutral(civPreAWaitMS) || !aPress() || !waitNeutral(civPostAWaitMS) {
 				return false, ctx.Err() != nil

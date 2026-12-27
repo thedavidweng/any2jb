@@ -175,11 +175,7 @@ func teardownGadgetDir(gadgetDir string) error {
 	return errors.Join(errs...)
 }
 
-func resolveHIDGPath(roots Roots, fnDir string, index int) (string, error) {
-	devNumbers := ""
-	if raw, err := os.ReadFile(filepath.Join(fnDir, "dev")); err == nil {
-		devNumbers = strings.TrimSpace(string(raw))
-	}
+func resolveHIDGPath(roots Roots, devNumbers string, index int) (string, error) {
 	if devNumbers != "" && roots.HidgClassRoot != "" {
 		if entries, err := os.ReadDir(roots.HidgClassRoot); err == nil {
 			for _, entry := range entries {
@@ -302,6 +298,13 @@ func Open(ctx context.Context, roots Roots, spec Spec, enumerationTimeout time.D
 		return nil, err
 	}
 
+	devNumbers := make([]string, len(spec.Functions))
+	for i, fnDir := range fnDirs {
+		if raw, err := os.ReadFile(filepath.Join(fnDir, "dev")); err == nil {
+			devNumbers[i] = strings.TrimSpace(string(raw))
+		}
+	}
+
 	deadline := time.Now().Add(enumerationTimeout)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -310,7 +313,7 @@ func Open(ctx context.Context, roots Roots, spec Spec, enumerationTimeout time.D
 		allReady := true
 		for i, fn := range spec.Functions {
 			if g.endpoints[i] == nil {
-				devPath, err := resolveHIDGPath(roots, fnDirs[i], i)
+				devPath, err := resolveHIDGPath(roots, devNumbers[i], i)
 				if err != nil {
 					allReady = false
 					continue
