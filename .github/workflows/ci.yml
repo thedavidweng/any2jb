@@ -34,8 +34,8 @@ jobs:
       - id: changes
         uses: thedavidweng/.github/changes@205dc855d06e1dde491eb50989986c2417e95ca9 # v1.3.0
         with:
-          full-paths: '(^|/)go\.(mod|sum)$|_(windows|darwin|unix|other)(_test)?\.go$|^(mise\.toml|Makefile|\.goreleaser\.ya?ml)$|^(packaging|build|scripts)/|^(resources|\.github/actions)/|^internal/manifest/'
-          code-paths: '^docs/(cli-parity|parity-ledger)\.md$'
+          full-paths: '(^|/)go\.(mod|sum)$|_(windows|darwin|unix|other)(_[a-z0-9]+)?(_test)?\.go$|^(mise\.toml|mygo\.json|Makefile|\.goreleaser\.ya?ml)$|^(packaging|build|scripts)/|^(resources|\.github/actions)/|^internal/manifest/|^cmd/(prepare-runtime|check-package)/'
+          code-paths: '^docs/(cli-parity|parity-ledger|external-projects)\.md$'
 
   check:
     needs: changes
