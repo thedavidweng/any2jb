@@ -329,6 +329,9 @@ func checkAppleGuides(t *testing.T, tt *ui.Tester, language string) {
 	if language == "zh-CN" {
 		support += "zh-cn/"
 	}
+	// The guide links are below the Recovery steps; font metrics can push them past the window.
+	tt.Scroll(400, 400, 0, 200)
+	tt.Frame()
 	for label, want := range map[string]string{
 		locales.MacGuideStartupSecurity(): support + "guide/mac-help/mchl768f7291/mac",
 		locales.MacGuideRecovery():        support + "guide/mac-help/mchl82829c17/mac",
