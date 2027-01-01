@@ -813,7 +813,7 @@
   "hbStremioQuality": "Stremio 스트림 품질 (선택 사항)",
   "hbStremioAddons": "Stremio 애드온 매니페스트 URL (쉼표로 구분, 선택 사항)",
   "utilTitle": "유틸리티",
-  "utilIntro": "Artemis HTTP 및 Seedsow FS, NXFormat, NSP-Box, NUP 아카이브, DNSwitch 및 로컬 브라우저 기능 프로브를 위한 독립 실행형 컴패니언 유틸리티입니다. 먼저 플러그인 메뉴에서 해당 플러그인을 설치하세요.",
+  "utilIntro": "먼저 플러그인 메뉴에서 해당 플러그인을 설치하세요.",
   "utilTab": "도구",
   "utilTabArtemis": "Artemis 및 Seedsow FS",
   "utilTabNXFormat": "NXFormat",

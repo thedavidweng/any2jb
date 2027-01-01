@@ -813,7 +813,7 @@
   "hbStremioQuality": "Stremio stream quality (optional)",
   "hbStremioAddons": "Stremio add-on manifest URLs (comma-separated, optional)",
   "utilTitle": "Utilities",
-  "utilIntro": "Standalone companion utilities for Artemis HTTP & Seedsow FS, NXFormat, NSP-Box, NUP archives, DNSwitch and local browser capability probes. Install the corresponding plugin first in Plugins.",
+  "utilIntro": "Install the corresponding plugin first in Plugins.",
   "utilTab": "Tool",
   "utilTabArtemis": "Artemis & Seedsow FS",
   "utilTabNXFormat": "NXFormat",

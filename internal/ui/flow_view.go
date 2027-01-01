@@ -190,10 +190,7 @@ func (a *app) selectionView(c *ui.Context, s session.Snapshot) {
 			}
 		}
 		if s.BootstrapSaved {
-			stateCard(c, func() {
-				badge(c, "flow-saved-badge", toneVerified, locales.CheckVerified())
-				ui.Text(c, locales.FlowSaved()).Role(ui.RoleStatus)
-			})
+			ui.Text(c, locales.FlowSaved()).Role(ui.RoleStatus)
 		}
 		a.sessionView(c)
 		ui.Collapsible(c.Key("selection-details"), locales.ReferencePrerequisites(), &a.flow.prerequisites, func() {

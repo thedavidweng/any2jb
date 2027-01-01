@@ -813,7 +813,7 @@
   "hbStremioQuality": "Qualité de flux Stremio (optionnel)",
   "hbStremioAddons": "URL des manifestes d'extensions Stremio (séparées par des virgules, optionnel)",
   "utilTitle": "Utilitaires",
-  "utilIntro": "Utilitaires d'accompagnement autonomes pour Artemis HTTP et Seedsow FS, NXFormat, NSP-Box, les archives NUP, DNSwitch et les sondes locales de capacités du navigateur. Installez d'abord le module d'extension correspondant dans Modules d'extension.",
+  "utilIntro": "Installez d'abord le module d'extension correspondant dans Modules d'extension.",
   "utilTab": "Outil",
   "utilTabArtemis": "Artemis et Seedsow FS",
   "utilTabNXFormat": "NXFormat",

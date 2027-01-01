@@ -813,7 +813,7 @@
   "hbStremioQuality": "Качество потока Stremio (необязательно)",
   "hbStremioAddons": "URL-адреса манифестов дополнений Stremio (через запятую, необязательно)",
   "utilTitle": "Утилиты",
-  "utilIntro": "Автономные сопутствующие утилиты для Artemis HTTP и Seedsow FS, NXFormat, NSP-Box, архивов NUP, DNSwitch и локальной проверки возможностей браузера. Сначала установите соответствующий плагин в разделе «Плагины».",
+  "utilIntro": "Сначала установите соответствующий плагин в разделе «Плагины».",
   "utilTab": "Инструмент",
   "utilTabArtemis": "Artemis и Seedsow FS",
   "utilTabNXFormat": "NXFormat",

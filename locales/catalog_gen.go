@@ -8248,11 +8248,11 @@ func (msgs Messages) UtilTitle() string {
 	return Catalog.Format(msgs.locale, "utilTitle", nil)
 }
 
-// UtilIntro says "Standalone companion utilities for Artemis HTTP & Seedsow FS, NXFormat, NSP-Box, NUP archives, DNSwitch and local bro…"
+// UtilIntro says "Install the corresponding plugin first in Plugins."
 // in the language the app shows.
 func UtilIntro() string { return In(i18n.Locale()).UtilIntro() }
 
-// UtilIntro says "Standalone companion utilities for Artemis HTTP & Seedsow FS, NXFormat, NSP-Box, NUP archives, DNSwitch and local bro…"
+// UtilIntro says "Install the corresponding plugin first in Plugins."
 // in the language of msgs.
 func (msgs Messages) UtilIntro() string {
 	return Catalog.Format(msgs.locale, "utilIntro", nil)
