@@ -174,12 +174,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const sessionDir = process.argv[2];
 const session = path.basename(sessionDir);
-console.log(${JSON.stringify(readyLine)});
-${frameLine ? "console.log(" + JSON.stringify(frameLine) + ");" : ""}
 process.on('SIGTERM', () => {
   ${onStop}
   process.exit(0);
 });
+console.log(${JSON.stringify(readyLine)});
+${frameLine ? "console.log(" + JSON.stringify(frameLine) + ");" : ""}
 setInterval(() => {}, 1000);
 `;
 
